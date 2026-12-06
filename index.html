@@ -1,0 +1,614 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>人生退休模擬器 — 財務自由、蒙地卡羅模擬與退休現金流規劃</title>
+  <meta name="description" content="全方位互動式人生退休模擬器：結合蒙地卡羅隨機模擬、勞保勞退試算、通膨與實質購買力換算、人生重大事件時間軸與股災壓力測試，協助您規劃穩健的退休藍圖。" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600;700&family=Noto+Sans+TC:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <header class="site-header">
+    <div class="header-inner">
+      <div class="brand-block">
+        <div class="brand-mark" aria-hidden="true">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M3 17l6-6 4 4 8-8" />
+            <path d="M17 7h4v4" />
+          </svg>
+        </div>
+        <div>
+          <h1 class="brand-title">人生退休模擬器</h1>
+          <p class="brand-sub">蒙地卡羅風險模擬・實質購買力・台灣勞保勞退與人生事件規劃</p>
+        </div>
+      </div>
+
+      <div class="header-actions">
+        <div class="segmented" role="group" aria-label="金額顯示基準">
+          <button id="btn-mode-real" type="button" class="active" title="已扣除通膨影響，顯示等值於今天的購買力">今日購買力</button>
+          <button id="btn-mode-nominal" type="button" title="顯示未來帳面實際金額（含通膨膨脹）">未來名目</button>
+        </div>
+
+        <button id="btn-pin-compare" type="button" class="btn" title="鎖定目前模擬結果作為基準線，調整參數時可即時對照差異">
+          <span id="pin-compare-label">鎖定對照方案</span>
+        </button>
+
+        <button id="btn-export-json" type="button" class="btn" title="匯出目前所有參數設定為 JSON 檔">匯出設定</button>
+        <label class="btn" for="input-import-json" title="從 JSON 檔還原先前儲存的參數設定">
+          匯入設定
+          <input id="input-import-json" type="file" accept="application/json,.json" hidden />
+        </label>
+
+        <button id="btn-theme-toggle" type="button" class="btn btn-ghost" aria-label="切換深色或淺色主題" title="切換深淺色主題">
+          <span id="theme-toggle-text">深色</span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main class="page-main">
+    <!-- Scenario Presets -->
+    <section class="preset-bar" aria-label="快速範本劇本">
+      <div class="preset-list" id="preset-list">
+        <span class="preset-label">人生範本</span>
+      </div>
+      <div class="header-actions">
+        <button id="btn-reroll" type="button" class="btn btn-sm" title="重新抽樣 500 組市場隨機報酬路徑">重新隨機模擬</button>
+        <button id="btn-reset-default" type="button" class="btn btn-sm btn-ghost">重設預設值</button>
+      </div>
+    </section>
+
+    <!-- Active Stress Test Alert Banner -->
+    <div id="stress-banner" class="stress-active-banner" role="status">
+      <span id="stress-banner-text"></span>
+      <button id="btn-clear-stress" type="button" class="btn btn-sm">關閉所有壓力測試</button>
+    </div>
+
+    <!-- KPI Summary Cards -->
+    <section class="kpi-grid" aria-label="核心模擬指標">
+      <article class="kpi-card">
+        <div class="kpi-top">
+          <span class="kpi-label">退休計畫成功率</span>
+          <span id="kpi-grade-badge" class="status-badge success">穩健充裕</span>
+        </div>
+        <div id="kpi-success-rate" class="kpi-value mono">—</div>
+        <div class="kpi-meta">
+          <span id="kpi-success-sub">500 次蒙地卡羅市場模擬</span>
+          <span id="kpi-success-delta" class="kpi-delta" hidden></span>
+        </div>
+      </article>
+
+      <article class="kpi-card">
+        <div class="kpi-top">
+          <span class="kpi-label" id="kpi-retire-label">退休時預估資產</span>
+          <span id="kpi-retire-age-tag" class="status-badge">60 歲</span>
+        </div>
+        <div id="kpi-retire-assets" class="kpi-value mono">—</div>
+        <div class="kpi-meta">
+          <span id="kpi-retire-sub">中位數模擬 (P50)</span>
+          <span id="kpi-retire-delta" class="kpi-delta" hidden></span>
+        </div>
+      </article>
+
+      <article class="kpi-card">
+        <div class="kpi-top">
+          <span class="kpi-label" id="kpi-final-label">終老預估餘額 (P50)</span>
+          <span id="kpi-life-age-tag" class="status-badge">90 歲</span>
+        </div>
+        <div id="kpi-final-assets" class="kpi-value mono">—</div>
+        <div class="kpi-meta">
+          <span id="kpi-final-sub">悲觀 P10：—</span>
+          <span id="kpi-final-delta" class="kpi-delta" hidden></span>
+        </div>
+      </article>
+
+      <article class="kpi-card">
+        <div class="kpi-top">
+          <span class="kpi-label">退休後每月自有資產需求</span>
+          <span id="kpi-pension-ratio" class="status-badge">年金覆蓋 —</span>
+        </div>
+        <div id="kpi-monthly-gap" class="kpi-value mono">—</div>
+        <div class="kpi-meta">
+          <span id="kpi-gap-sub">扣除勞保與勞退後（今日購買力）</span>
+        </div>
+      </article>
+    </section>
+
+    <!-- Main Split Workspace -->
+    <div class="workspace-grid">
+      <!-- Left: Parameter Controls -->
+      <aside class="panel-card controls-panel" aria-label="退休參數設定">
+        <div class="control-tabs" role="tablist">
+          <button type="button" class="control-tab active" data-ctab="basic" role="tab" aria-selected="true">基本收支</button>
+          <button type="button" class="control-tab" data-ctab="invest" role="tab" aria-selected="false">投資通膨</button>
+          <button type="button" class="control-tab" data-ctab="pension" role="tab" aria-selected="false">退休年金</button>
+          <button type="button" class="control-tab" data-ctab="events" role="tab" aria-selected="false">人生事件</button>
+          <button type="button" class="control-tab" data-ctab="stress" role="tab" aria-selected="false">壓力測試</button>
+        </div>
+
+        <div class="control-body">
+          <!-- Tab 1: Basic & Cashflow -->
+          <div id="cpane-basic" class="control-pane active" role="tabpanel">
+            <h2 class="section-heading">人生時間軸</h2>
+
+            <div class="field">
+              <div class="field-row">
+                <label for="num-currentAge">目前年齡</label>
+                <div class="num-input-wrap">
+                  <input id="num-currentAge" type="number" min="18" max="85" step="1" data-key="currentAge" />
+                  <span class="num-unit">歲</span>
+                </div>
+              </div>
+              <input id="rng-currentAge" type="range" min="18" max="75" step="1" data-key="currentAge" aria-label="目前年齡滑桿" />
+            </div>
+
+            <div class="field">
+              <div class="field-row">
+                <label for="num-retireAge">預計退休年齡</label>
+                <div class="num-input-wrap">
+                  <input id="num-retireAge" type="number" min="25" max="90" step="1" data-key="retireAge" />
+                  <span class="num-unit">歲</span>
+                </div>
+              </div>
+              <input id="rng-retireAge" type="range" min="30" max="80" step="1" data-key="retireAge" aria-label="預計退休年齡滑桿" />
+            </div>
+
+            <div class="field">
+              <div class="field-row">
+                <label for="num-lifeExpectancy">預期模擬壽命</label>
+                <div class="num-input-wrap">
+                  <input id="num-lifeExpectancy" type="number" min="60" max="110" step="1" data-key="lifeExpectancy" />
+                  <span class="num-unit">歲</span>
+                </div>
+              </div>
+              <input id="rng-lifeExpectancy" type="range" min="70" max="105" step="1" data-key="lifeExpectancy" aria-label="預期模擬壽命滑桿" />
+            </div>
+
+            <h2 class="section-heading">現有資產與工作期收支</h2>
+
+            <div class="field">
+              <div class="field-row">
+                <label for="num-currentAssets">目前可投資總資產</label>
+                <div class="num-input-wrap">
+                  <input id="num-currentAssets" type="number" min="0" max="20000" step="10" data-key="currentAssets" />
+                  <span class="num-unit">萬</span>
+                </div>
+              </div>
+              <input id="rng-currentAssets" type="range" min="0" max="3000" step="20" data-key="currentAssets" aria-label="目前可投資總資產滑桿" />
+            </div>
+
+            <div class="field">
+              <div class="field-row">
+                <label for="num-monthlyIncome">退休前每月稅後收入</label>
+                <div class="num-input-wrap">
+                  <input id="num-monthlyIncome" type="number" min="0" max="200" step="0.5" data-key="monthlyIncome" />
+                  <span class="num-unit">萬/月</span>
+                </div>
+              </div>
+              <input id="rng-monthlyIncome" type="range" min="0" max="30" step="0.5" data-key="monthlyIncome" aria-label="每月收入滑桿" />
+            </div>
+
+            <div class="field">
+              <div class="field-row">
+                <label for="num-monthlyExpensePre">退休前每月總支出</label>
+                <div class="num-input-wrap">
+                  <input id="num-monthlyExpensePre" type="number" min="0" max="150" step="0.5" data-key="monthlyExpensePre" />
+                  <span class="num-unit">萬/月</span>
+                </div>
+              </div>
+              <input id="rng-monthlyExpensePre" type="range" min="1" max="20" step="0.2" data-key="monthlyExpensePre" aria-label="退休前月支出滑桿" />
+            </div>
+
+            <div class="inline-summary-box">
+              <span>退休前每月淨儲蓄</span>
+              <strong id="summary-monthly-savings" class="mono">—</strong>
+            </div>
+
+            <div class="field">
+              <div class="field-row">
+                <label for="num-incomeGrowthRate">年薪資成長率（名目）</label>
+                <div class="num-input-wrap">
+                  <input id="num-incomeGrowthRate" type="number" min="-5" max="15" step="0.5" data-key="incomeGrowthRate" data-percent="true" />
+                  <span class="num-unit">%</span>
+                </div>
+              </div>
+              <input id="rng-incomeGrowthRate" type="range" min="0" max="8" step="0.5" data-key="incomeGrowthRate" data-percent="true" aria-label="年薪資成長率滑桿" />
+            </div>
+
+            <h2 class="section-heading">退休後生活支出</h2>
+
+            <div class="field">
+              <div class="field-row">
+                <label for="num-monthlyExpenseRetire">退休後每月生活費</label>
+                <div class="num-input-wrap">
+                  <input id="num-monthlyExpenseRetire" type="number" min="1" max="100" step="0.5" data-key="monthlyExpenseRetire" />
+                  <span class="num-unit">萬/月</span>
+                </div>
+              </div>
+              <input id="rng-monthlyExpenseRetire" type="range" min="1.5" max="15" step="0.2" data-key="monthlyExpenseRetire" aria-label="退休後每月生活費滑桿" />
+              <span class="field-hint">以「今日物價購買力」輸入，系統自動逐年乘上通膨率。</span>
+            </div>
+
+            <label class="toggle-row" for="chk-healthBoostEnabled">
+              <div class="toggle-text">
+                <span class="toggle-title">高齡醫療與長照緩衝</span>
+                <span class="toggle-desc">高齡期額外增加每月醫療、保健與照護預備金</span>
+              </div>
+              <span class="switch">
+                <input id="chk-healthBoostEnabled" type="checkbox" data-key="healthBoostEnabled" />
+                <span class="switch-track"></span>
+              </span>
+            </label>
+
+            <div id="health-boost-fields" class="field" style="gap: 12px;">
+              <div class="field">
+                <div class="field-row">
+                  <label for="num-healthBoostAge">高齡醫療啟動年齡</label>
+                  <div class="num-input-wrap">
+                    <input id="num-healthBoostAge" type="number" min="60" max="95" step="1" data-key="healthBoostAge" />
+                    <span class="num-unit">歲</span>
+                  </div>
+                </div>
+                <input id="rng-healthBoostAge" type="range" min="65" max="90" step="1" data-key="healthBoostAge" aria-label="高齡醫療啟動年齡滑桿" />
+              </div>
+
+              <div class="field">
+                <div class="field-row">
+                  <label for="num-healthBoostMonthly">每月額外醫療長照費</label>
+                  <div class="num-input-wrap">
+                    <input id="num-healthBoostMonthly" type="number" min="0" max="20" step="0.5" data-key="healthBoostMonthly" />
+                    <span class="num-unit">萬/月</span>
+                  </div>
+                </div>
+                <input id="rng-healthBoostMonthly" type="range" min="0" max="6" step="0.5" data-key="healthBoostMonthly" aria-label="每月額外醫療長照費滑桿" />
+              </div>
+            </div>
+          </div>
+
+          <!-- Tab 2: Investments & Inflation -->
+          <div id="cpane-invest" class="control-pane" role="tabpanel">
+            <h2 class="section-heading">投資報酬與風險設定</h2>
+
+            <div class="field">
+              <div class="field-row">
+                <label for="num-preRetireReturn">退休前年化預期報酬率</label>
+                <div class="num-input-wrap">
+                  <input id="num-preRetireReturn" type="number" min="0" max="18" step="0.2" data-key="preRetireReturn" data-percent="true" />
+                  <span class="num-unit">%</span>
+                </div>
+              </div>
+              <input id="rng-preRetireReturn" type="range" min="1" max="12" step="0.2" data-key="preRetireReturn" data-percent="true" aria-label="退休前報酬率滑桿" />
+              <span class="field-hint">全球股債指數型 ETF 長期名目報酬參考約 5.5%–7.5%。</span>
+            </div>
+
+            <div class="field">
+              <div class="field-row">
+                <label for="num-postRetireReturn">退休後年化預期報酬率</label>
+                <div class="num-input-wrap">
+                  <input id="num-postRetireReturn" type="number" min="0" max="15" step="0.2" data-key="postRetireReturn" data-percent="true" />
+                  <span class="num-unit">%</span>
+                </div>
+              </div>
+              <input id="rng-postRetireReturn" type="range" min="1" max="10" step="0.2" data-key="postRetireReturn" data-percent="true" aria-label="退休後報酬率滑桿" />
+              <span class="field-hint">退休後通常提高債券／防禦部位比重，報酬較保守。</span>
+            </div>
+
+            <div class="field">
+              <div class="field-row">
+                <label for="num-volatility">投資組合年化波動率</label>
+                <div class="num-input-wrap">
+                  <input id="num-volatility" type="number" min="0" max="35" step="1" data-key="volatility" data-percent="true" />
+                  <span class="num-unit">%</span>
+                </div>
+              </div>
+              <input id="rng-volatility" type="range" min="0" max="25" step="1" data-key="volatility" data-percent="true" aria-label="年化波動率滑桿" />
+              <span class="field-hint">股債 60/40 約 10%–12%；純股約 15%–18%。退休後自動降波 30%。</span>
+            </div>
+
+            <h2 class="section-heading">總體經濟假設</h2>
+
+            <div class="field">
+              <div class="field-row">
+                <label for="num-inflationRate">長期年化通貨膨脹率</label>
+                <div class="num-input-wrap">
+                  <input id="num-inflationRate" type="number" min="0" max="10" step="0.1" data-key="inflationRate" data-percent="true" />
+                  <span class="num-unit">%</span>
+                </div>
+              </div>
+              <input id="rng-inflationRate" type="range" min="0" max="6" step="0.1" data-key="inflationRate" data-percent="true" aria-label="年化通膨率滑桿" />
+            </div>
+
+            <div class="inline-summary-box">
+              <span>實質預期報酬（扣除通膨）</span>
+              <strong id="summary-real-return" class="mono">—</strong>
+            </div>
+          </div>
+
+          <!-- Tab 3: Pensions -->
+          <div id="cpane-pension" class="control-pane" role="tabpanel">
+            <h2 class="section-heading">勞保老年年金（或社會保險）</h2>
+
+            <div class="field">
+              <div class="field-row">
+                <label for="num-laborInsuranceAge">勞保年金請領年齡</label>
+                <div class="num-input-wrap">
+                  <input id="num-laborInsuranceAge" type="number" min="60" max="75" step="1" data-key="laborInsuranceAge" />
+                  <span class="num-unit">歲</span>
+                </div>
+              </div>
+              <input id="rng-laborInsuranceAge" type="range" min="60" max="70" step="1" data-key="laborInsuranceAge" aria-label="勞保請領年齡滑桿" />
+            </div>
+
+            <div class="field">
+              <div class="field-row">
+                <label for="num-laborInsuranceMonthly">預估月領金額（今日購買力）</label>
+                <div class="num-input-wrap">
+                  <input id="num-laborInsuranceMonthly" type="number" min="0" max="10" step="0.1" data-key="laborInsuranceMonthly" />
+                  <span class="num-unit">萬/月</span>
+                </div>
+              </div>
+              <input id="rng-laborInsuranceMonthly" type="range" min="0" max="5" step="0.1" data-key="laborInsuranceMonthly" aria-label="勞保月領金額滑桿" />
+            </div>
+
+            <div class="field">
+              <div class="field-row">
+                <label for="num-pensionHaircut">勞保改革折減保守係數</label>
+                <div class="num-input-wrap">
+                  <input id="num-pensionHaircut" type="number" min="0" max="100" step="5" data-key="pensionHaircut" data-percent="true" />
+                  <span class="num-unit">%</span>
+                </div>
+              </div>
+              <input id="rng-pensionHaircut" type="range" min="50" max="100" step="5" data-key="pensionHaircut" data-percent="true" aria-label="勞保折減係數滑桿" />
+              <span class="field-hint">設為 70%–80% 可提前將年金改革風險納入安全邊際。</span>
+            </div>
+
+            <h2 class="section-heading">勞退新制／企業退休金</h2>
+
+            <div class="field">
+              <div class="field-row">
+                <label for="num-laborPensionAge">勞退月領請領年齡</label>
+                <div class="num-input-wrap">
+                  <input id="num-laborPensionAge" type="number" min="60" max="75" step="1" data-key="laborPensionAge" />
+                  <span class="num-unit">歲</span>
+                </div>
+              </div>
+              <input id="rng-laborPensionAge" type="range" min="60" max="70" step="1" data-key="laborPensionAge" aria-label="勞退請領年齡滑桿" />
+            </div>
+
+            <div class="field">
+              <div class="field-row">
+                <label for="num-laborPensionMonthly">預估月領金額（今日購買力）</label>
+                <div class="num-input-wrap">
+                  <input id="num-laborPensionMonthly" type="number" min="0" max="10" step="0.1" data-key="laborPensionMonthly" />
+                  <span class="num-unit">萬/月</span>
+                </div>
+              </div>
+              <input id="rng-laborPensionMonthly" type="range" min="0" max="5" step="0.1" data-key="laborPensionMonthly" aria-label="勞退月領金額滑桿" />
+            </div>
+
+            <div class="inline-summary-box">
+              <span>退休年金合計（月領實質）</span>
+              <strong id="summary-total-pension" class="mono">—</strong>
+            </div>
+          </div>
+
+          <!-- Tab 4: Life Events -->
+          <div id="cpane-events" class="control-pane" role="tabpanel">
+            <h2 class="section-heading">已排程人生事件（勾選可即時開關）</h2>
+            <div id="event-list" class="event-list"></div>
+
+            <h2 class="section-heading">快速帶入常見事件</h2>
+            <div id="event-templates" class="template-chips"></div>
+
+            <h2 class="section-heading">新增自訂人生事件</h2>
+            <form id="event-form" class="event-form">
+              <input id="evt-name" class="text-input" type="text" placeholder="例如：購屋頭期款、兼職教學、繼承" required />
+              <div class="event-form-grid">
+                <select id="evt-type" class="select-input" aria-label="事件類型">
+                  <option value="expense">支出（現金流出）</option>
+                  <option value="income">收入（現金流入）</option>
+                </select>
+                <input id="evt-amount" class="text-input mono" type="number" min="1" step="1" value="50" placeholder="每年/單次萬元" required />
+              </div>
+              <div class="event-form-grid">
+                <label class="field-hint" style="margin:0;">
+                  起始年齡
+                  <input id="evt-start" class="text-input mono" type="number" min="18" max="105" value="50" required />
+                </label>
+                <label class="field-hint" style="margin:0;">
+                  結束年齡（同起始＝單次）
+                  <input id="evt-end" class="text-input mono" type="number" min="18" max="105" value="50" required />
+                </label>
+              </div>
+              <label style="display:flex;align-items:center;gap:6px;font-size:0.78rem;color:var(--text-secondary);cursor:pointer;">
+                <input id="evt-infl" type="checkbox" checked style="accent-color:var(--brand);" />
+                隨通膨自動調整（固定房貸請取消勾選）
+              </label>
+              <button type="submit" class="btn btn-primary">加入人生時間軸</button>
+            </form>
+          </div>
+
+          <!-- Tab 5: Stress Tests -->
+          <div id="cpane-stress" class="control-pane" role="tabpanel">
+            <h2 class="section-heading">極端情境壓力測試</h2>
+            <p class="field-hint" style="margin:0;">開啟以下任一情境，右側圖表與成功率會立即反映衝擊。</p>
+
+            <label class="toggle-row" for="chk-stressCrash">
+              <div class="toggle-text">
+                <span class="toggle-title">退休首年遭遇 -30% 金融海嘯</span>
+                <span class="toggle-desc">檢驗「報酬順序風險」對提領初期的殺傷力</span>
+              </div>
+              <span class="switch">
+                <input id="chk-stressCrash" type="checkbox" data-key="stressCrash" />
+                <span class="switch-track"></span>
+              </span>
+            </label>
+
+            <label class="toggle-row" for="chk-stressHighInflation">
+              <div class="toggle-text">
+                <span class="toggle-title">長期高通膨時代（+1.5%）</span>
+                <span class="toggle-desc">測試通膨高於預期時，實質購買力的侵蝕幅度</span>
+              </div>
+              <span class="switch">
+                <input id="chk-stressHighInflation" type="checkbox" data-key="stressHighInflation" />
+                <span class="switch-track"></span>
+              </span>
+            </label>
+
+            <label class="toggle-row" for="chk-stressLongevity">
+              <div class="toggle-text">
+                <span class="toggle-title">百歲長壽風險（模擬至 100 歲）</span>
+                <span class="toggle-desc">預防「人還在，錢先花完」的超長壽情境</span>
+              </div>
+              <span class="switch">
+                <input id="chk-stressLongevity" type="checkbox" data-key="stressLongevity" />
+                <span class="switch-track"></span>
+              </span>
+            </label>
+
+            <label class="toggle-row" for="chk-stressPensionCut">
+              <div class="toggle-text">
+                <span class="toggle-title">勞保年金改革打七折</span>
+                <span class="toggle-desc">將勞保老年給付直接下調至 70%</span>
+              </div>
+              <span class="switch">
+                <input id="chk-stressPensionCut" type="checkbox" data-key="stressPensionCut" />
+                <span class="switch-track"></span>
+              </span>
+            </label>
+          </div>
+        </div>
+      </aside>
+
+      <!-- Right: Visualizations & Analytics -->
+      <section class="panel-card" aria-label="模擬結果視覺化">
+        <div class="viz-header">
+          <div class="viz-tabs" role="tablist">
+            <button type="button" class="viz-tab active" data-vtab="wealth" role="tab" aria-selected="true">資產走勢與模擬</button>
+            <button type="button" class="viz-tab" data-vtab="cashflow" role="tab" aria-selected="false">年度現金流結構</button>
+            <button type="button" class="viz-tab" data-vtab="insights" role="tab" aria-selected="false">改善槓桿與健檢</button>
+            <button type="button" class="viz-tab" data-vtab="ledger" role="tab" aria-selected="false">逐年明細表</button>
+          </div>
+
+          <div class="viz-tools">
+            <label style="display:inline-flex;align-items:center;gap:6px;font-size:0.78rem;color:var(--text-secondary);cursor:pointer;">
+              <input id="chk-show-p90" type="checkbox" checked style="accent-color:var(--brand);" />
+              顯示 P10–P90 樂觀區間
+            </label>
+          </div>
+        </div>
+
+        <div class="viz-body">
+          <!-- View 1: Wealth Fan Chart -->
+          <div id="vpane-wealth" class="viz-pane active" role="tabpanel">
+            <div class="chart-legend" id="wealth-legend">
+              <span class="legend-item"><span class="legend-swatch" style="background:var(--chart-primary);"></span>中位數資產 (P50)</span>
+              <span class="legend-item"><span class="legend-swatch band" style="background:var(--chart-primary);"></span>P25–P75 / P10–P90 區間</span>
+              <span class="legend-item"><span class="legend-swatch dashed" style="border-color:var(--danger);"></span>悲觀情境 (P10)</span>
+              <span class="legend-item"><span class="legend-swatch dashed" style="border-color:var(--chart-det);"></span>固定報酬基準</span>
+              <span class="legend-item" id="legend-compare-item" hidden><span class="legend-swatch dashed" style="border-color:var(--chart-compare);"></span>已鎖定對照方案 (P50)</span>
+            </div>
+            <div id="wealth-chart-container"></div>
+
+            <div class="milestone-grid">
+              <div class="milestone-item">
+                <div class="milestone-title">4% 財務自由門檻（今日購買力）</div>
+                <div id="ms-fi-target" class="milestone-val mono">—</div>
+                <div id="ms-fi-sub" class="milestone-sub">—</div>
+              </div>
+              <div class="milestone-item">
+                <div class="milestone-title">人生資產高峰（實質購買力）</div>
+                <div id="ms-peak-val" class="milestone-val mono">—</div>
+                <div id="ms-peak-sub" class="milestone-sub">—</div>
+              </div>
+              <div class="milestone-item">
+                <div class="milestone-title">退休階段與準備期</div>
+                <div id="ms-horizon-val" class="milestone-val mono">—</div>
+                <div id="ms-horizon-sub" class="milestone-sub">—</div>
+              </div>
+            </div>
+          </div>
+
+          <!-- View 2: Cashflow Chart -->
+          <div id="vpane-cashflow" class="viz-pane" role="tabpanel">
+            <div class="chart-legend">
+              <span class="legend-item"><span class="legend-swatch box" style="background:var(--chart-salary);"></span>工作薪資</span>
+              <span class="legend-item"><span class="legend-swatch box" style="background:var(--chart-pension);"></span>勞保與勞退年金</span>
+              <span class="legend-item"><span class="legend-swatch box" style="background:var(--chart-event-inc);"></span>事件／兼職收入</span>
+              <span class="legend-item"><span class="legend-swatch box" style="background:var(--chart-withdraw);"></span>投資資產提領</span>
+              <span class="legend-item"><span class="legend-swatch box" style="background:var(--danger);"></span>資金缺口</span>
+              <span class="legend-item"><span class="legend-swatch" style="background:var(--chart-spend-line);"></span>年度總支出線</span>
+            </div>
+            <div id="cashflow-chart-container"></div>
+            <p class="field-hint" style="margin-top:12px;">
+              圖表呈現各年齡資金來源（長條堆疊）如何覆蓋年度總支出（實線）。工作期長條高出支出線的區間即為每年累積投入的儲蓄；退休後由年金與投資提領共同支撐生活。
+            </p>
+          </div>
+
+          <!-- View 3: Sensitivity Levers & Stress Matrix -->
+          <div id="vpane-insights" class="viz-pane" role="tabpanel">
+            <h3 class="section-heading" style="margin-top:0;margin-bottom:12px;">最有效的四大改善槓桿（點擊可直接套用）</h3>
+            <div id="levers-grid" class="insights-grid"></div>
+
+            <h3 class="section-heading" style="margin-bottom:12px;">四大極端風險壓力測試對照表</h3>
+            <div class="stress-table-wrap">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>壓力測試情境</th>
+                    <th>說明</th>
+                    <th class="num">計畫成功率</th>
+                    <th class="num">相較基準變化</th>
+                    <th class="num">終老實質中位數</th>
+                    <th class="num">基準耗盡年齡</th>
+                  </tr>
+                </thead>
+                <tbody id="stress-matrix-body"></tbody>
+              </table>
+            </div>
+          </div>
+
+          <!-- View 4: Year-by-Year Ledger -->
+          <div id="vpane-ledger" class="viz-pane" role="tabpanel">
+            <div class="ledger-toolbar">
+              <div class="segmented" role="group" aria-label="篩選生命階段">
+                <button type="button" class="active" data-lfilter="all">全部年份</button>
+                <button type="button" data-lfilter="working">工作累積期</button>
+                <button type="button" data-lfilter="retired">退休提領期</button>
+              </div>
+              <button id="btn-export-csv" type="button" class="btn btn-sm">下載 CSV 明細表</button>
+            </div>
+            <div class="ledger-table-wrap" style="max-height:540px;overflow-y:auto;">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>年齡</th>
+                    <th>階段</th>
+                    <th class="num">期初資產</th>
+                    <th class="num">收入／年金</th>
+                    <th class="num">生活／醫療支出</th>
+                    <th class="num">人生事件淨額</th>
+                    <th class="num">投資損益</th>
+                    <th class="num">期末資產</th>
+                  </tr>
+                </thead>
+                <tbody id="ledger-body"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </section>
+    </div>
+  </main>
+
+  <footer class="site-footer">
+    <span>人生退休模擬器 — 本工具之計算與蒙地卡羅模擬僅供個人理財教育與情境試算參考，不構成任何投資建議。</span>
+    <span>所有資料僅儲存於您的瀏覽器本機，不會上傳至任何伺服器。</span>
+  </footer>
+
+  <script type="module" src="./src/app.js"></script>
+</body>
+</html>
