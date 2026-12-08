@@ -39,6 +39,7 @@ export function renderWealthChart(container, sim, options = {}) {
   const {
     mode = 'real',
     pinnedSim = null,
+    pinnedLabel = '對照方案',
     showP90 = true,
   } = options;
 
@@ -338,7 +339,7 @@ export function renderWealthChart(container, sim, options = {}) {
 
     const compareHtml =
       pinnedVal !== undefined
-        ? `<div class="tt-row"><span>對照方案 (P50)</span><strong class="tabular-nums">${formatWan(pinnedVal)} (${formatWan(
+        ? `<div class="tt-row"><span>${escapeHtml(pinnedLabel)} (P50)</span><strong class="tabular-nums">${formatWan(pinnedVal)} (${formatWan(
             p50 - pinnedVal,
             { showSign: true, compact: true }
           )})</strong></div>`
@@ -415,6 +416,8 @@ export function renderCashflowChart(container, sim, options = {}) {
   const plotH = height - pad.top - pad.bottom;
 
   const series = det.map((r) => {
+    const baseSalary = isReal ? r.baseSalaryReal : r.baseSalary;
+    const bonus = isReal ? r.bonusReal : r.bonus;
     const salary = isReal ? r.salaryReal : r.salary;
     const pension = isReal ? r.laborInsuranceReal + r.laborPensionReal : r.laborInsurance + r.laborPension;
     const eventInc = isReal ? r.eventIncomeReal : r.eventIncome;
@@ -425,6 +428,8 @@ export function renderCashflowChart(container, sim, options = {}) {
     return {
       age: r.age,
       isRetired: r.isRetired,
+      baseSalary,
+      bonus,
       salary,
       pension,
       eventInc,
@@ -565,9 +570,10 @@ export function renderCashflowChart(container, sim, options = {}) {
     hoverBand.setAttribute('x', (pad.left + idx * slotW).toFixed(1));
 
     const rows = [
-      s.salary > 0.05 ? `<div class="tt-row"><span>工作薪資</span><span class="tabular-nums">${formatWan(s.salary)}</span></div>` : '',
+      s.baseSalary > 0.05 ? `<div class="tt-row"><span>基本月薪（年計）</span><span class="tabular-nums">${formatWan(s.baseSalary)}</span></div>` : '',
+      s.bonus > 0.05 ? `<div class="tt-row"><span>年終與分紅</span><span class="tabular-nums">${formatWan(s.bonus)}</span></div>` : '',
       s.pension > 0.05 ? `<div class="tt-row"><span>勞保與勞退年金</span><span class="tabular-nums">${formatWan(s.pension)}</span></div>` : '',
-      s.eventInc > 0.05 ? `<div class="tt-row"><span>事件／被動收入</span><span class="tabular-nums">${formatWan(s.eventInc)}</span></div>` : '',
+      s.eventInc > 0.05 ? `<div class="tt-row"><span>事件／升職／被動收入</span><span class="tabular-nums">${formatWan(s.eventInc)}</span></div>` : '',
       s.withdrawal > 0.05 ? `<div class="tt-row"><span>投資資產提領</span><span class="tabular-nums">${formatWan(s.withdrawal)}</span></div>` : '',
       s.shortfall > 0.05 ? `<div class="tt-row danger"><span>未補足資金缺口</span><strong class="tabular-nums">${formatWan(s.shortfall)}</strong></div>` : '',
     ].join('');

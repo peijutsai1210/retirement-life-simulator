@@ -6,6 +6,30 @@
  * - Rates are decimals. E.g. 0.065 = 6.5%.
  */
 
+export const BASE_PROFILE_KEYS = [
+  'currentAge',
+  'retireAge',
+  'lifeExpectancy',
+  'currentAssets',
+  'monthlyIncome',
+  'annualBonus',
+  'incomeGrowthRate',
+  'monthlyExpensePre',
+  'monthlyExpenseRetire',
+  'healthBoostEnabled',
+  'healthBoostAge',
+  'healthBoostMonthly',
+  'preRetireReturn',
+  'postRetireReturn',
+  'volatility',
+  'inflationRate',
+  'laborInsuranceAge',
+  'laborInsuranceMonthly',
+  'pensionHaircut',
+  'laborPensionAge',
+  'laborPensionMonthly',
+];
+
 export const DEFAULT_EVENTS = [
   {
     id: 'evt-travel',
@@ -18,50 +42,18 @@ export const DEFAULT_EVENTS = [
     inflationAdjusted: true,
     enabled: true,
   },
-  {
-    id: 'evt-parttime',
-    name: '半退休顧問／興趣收入',
-    category: 'career',
-    type: 'income',
-    amount: 24,
-    startAge: 60,
-    endAge: 65,
-    inflationAdjusted: true,
-    enabled: false,
-  },
-  {
-    id: 'evt-house',
-    name: '購屋頭期款／裝潢',
-    category: 'housing',
-    type: 'expense',
-    amount: 250,
-    startAge: 38,
-    endAge: 38,
-    inflationAdjusted: true,
-    enabled: false,
-  },
-  {
-    id: 'evt-education',
-    name: '子女教育基金',
-    category: 'family',
-    type: 'expense',
-    amount: 24,
-    startAge: 42,
-    endAge: 56,
-    inflationAdjusted: true,
-    enabled: false,
-  },
 ];
 
 export const DEFAULT_CONFIG = {
-  currentAge: 35,
+  currentAge: 30,
   retireAge: 60,
   lifeExpectancy: 90,
-  currentAssets: 200,          // 萬元
-  monthlyIncome: 7.0,          // 萬元/月 (退休前稅後)
-  monthlyExpensePre: 4.6,      // 萬元/月 (退休前生活支出)
-  incomeGrowthRate: 0.025,     // 名目年薪成長率
-  monthlyExpenseRetire: 5.2,   // 萬元/月 (退休後基本生活費，今日購買力)
+  currentAssets: 150,          // 萬元
+  monthlyIncome: 6.5,          // 萬元/月 (目前月薪)
+  annualBonus: 15,             // 萬元/年 (年終獎金與分紅合計)
+  incomeGrowthRate: 0.03,      // 名目年薪與分紅成長率
+  monthlyExpensePre: 4.0,      // 萬元/月 (退休前每月支出)
+  monthlyExpenseRetire: 5.0,   // 萬元/月 (退休後基本生活費，今日購買力)
   healthBoostEnabled: true,    // 高齡醫療與長照緩衝
   healthBoostAge: 75,          // 開始年齡
   healthBoostMonthly: 1.5,     // 萬元/月 (今日購買力)
@@ -73,7 +65,7 @@ export const DEFAULT_CONFIG = {
   laborInsuranceMonthly: 2.0,  // 萬元/月 (今日購買力)
   pensionHaircut: 1.0,         // 勞保給付折減係數 (1.0 = 全額, 0.7 = 打七折)
   laborPensionAge: 60,         // 勞退新制請領年齡
-  laborPensionMonthly: 1.1,    // 萬元/月 (今日購買力)
+  laborPensionMonthly: 1.2,    // 萬元/月 (今日購買力)
   // Stress test flags
   stressCrash: false,          // 退休首年遭遇 -30% 股災
   stressHighInflation: false,  // 通膨額外 +1.5%
@@ -85,165 +77,235 @@ export const DEFAULT_CONFIG = {
   events: DEFAULT_EVENTS,
 };
 
-export const PRESET_SCENARIOS = {
-  balanced: {
-    id: 'balanced',
-    label: '穩健上班族',
-    subtitle: '35 歲起步・60 歲退休',
-    config: {
-      ...DEFAULT_CONFIG,
-      events: DEFAULT_EVENTS.map((e) => ({ ...e })),
-    },
-  },
-  fire: {
-    id: 'fire',
-    label: 'FIRE 提早退休',
-    subtitle: '32 歲高儲蓄・45 歲自由',
-    config: {
-      ...DEFAULT_CONFIG,
-      currentAge: 32,
-      retireAge: 45,
-      lifeExpectancy: 92,
-      currentAssets: 550,
-      monthlyIncome: 11.5,
-      monthlyExpensePre: 4.5,
-      incomeGrowthRate: 0.025,
-      monthlyExpenseRetire: 5.5,
-      preRetireReturn: 0.068,
-      postRetireReturn: 0.048,
-      volatility: 0.15,
-      laborInsuranceAge: 65,
-      laborInsuranceMonthly: 1.5,
-      laborPensionAge: 60,
-      laborPensionMonthly: 0.9,
-      events: [
+/**
+ * Life Archetypes — overlay realistic pre-estimated events onto the user's OWN saved base profile
+ * without overwriting their personal age, retirement age, lifespan, salary, bonus, or expenses.
+ */
+export const LIFE_ARCHETYPES = {
+  baseline: {
+    id: 'baseline',
+    name: '基準人生（目前規劃）',
+    tag: '基準',
+    description: '以您的基本收支與薪資條件出發，無額外大額負債壓力。',
+    buildEvents(base) {
+      const retire = Math.max(base.currentAge + 1, Math.round(base.retireAge || 60));
+      return [
         {
-          id: 'evt-fire-gap',
-          name: '自媒體／接案彈性收入',
-          category: 'career',
-          type: 'income',
-          amount: 24,
-          startAge: 45,
-          endAge: 52,
-          inflationAdjusted: true,
-          enabled: true,
-        },
-        {
-          id: 'evt-fire-travel',
-          name: '提早退休長旅基金',
+          id: 'evt-base-travel',
+          name: '退休圓夢旅行基金',
           category: 'travel',
           type: 'expense',
-          amount: 100,
-          startAge: 46,
-          endAge: 46,
+          amount: 80,
+          startAge: Math.min(base.lifeExpectancy, retire + 1),
+          endAge: Math.min(base.lifeExpectancy, retire + 1),
           inflationAdjusted: true,
           enabled: true,
         },
-      ],
+      ];
     },
   },
-  midcareer: {
-    id: 'midcareer',
-    label: '中壯年衝刺',
-    subtitle: '48 歲盤點・65 歲退休',
-    config: {
-      ...DEFAULT_CONFIG,
-      currentAge: 48,
-      retireAge: 65,
-      lifeExpectancy: 90,
-      currentAssets: 650,
-      monthlyIncome: 9.5,
-      monthlyExpensePre: 5.8,
-      incomeGrowthRate: 0.02,
-      monthlyExpenseRetire: 6.0,
-      preRetireReturn: 0.058,
-      postRetireReturn: 0.04,
-      volatility: 0.12,
-      laborInsuranceAge: 65,
-      laborInsuranceMonthly: 2.2,
-      laborPensionAge: 65,
-      laborPensionMonthly: 1.4,
-      events: [
+  house: {
+    id: 'house',
+    name: '有買房子的人生',
+    tag: '買房',
+    description: '預估頭期款與裝潢 280 萬＋30 年固定房貸（每年 42 萬，約 3.5 萬/月），可隨時調整。',
+    buildEvents(base) {
+      const buyAge = Math.min(Math.max(base.currentAge + 1, base.retireAge - 5), base.currentAge + 4);
+      const safeBuy = Math.min(base.lifeExpectancy - 1, Math.max(base.currentAge, buyAge));
+      const mortgageEnd = Math.min(base.lifeExpectancy, safeBuy + 29);
+      return [
         {
-          id: 'evt-mid-edu',
-          name: '子女大學教育支出',
-          category: 'family',
-          type: 'expense',
-          amount: 32,
-          startAge: 48,
-          endAge: 53,
-          inflationAdjusted: true,
-          enabled: true,
-        },
-        {
-          id: 'evt-mid-renovate',
-          name: '老屋無障礙整修',
+          id: 'evt-house-down',
+          name: '購屋頭期款與裝潢',
           category: 'housing',
           type: 'expense',
-          amount: 120,
-          startAge: 66,
-          endAge: 66,
+          amount: 280,
+          startAge: safeBuy,
+          endAge: safeBuy,
           inflationAdjusted: true,
           enabled: true,
         },
-      ],
+        {
+          id: 'evt-house-mortgage',
+          name: '30 年固定房貸本息（約 3.5 萬/月）',
+          category: 'housing',
+          type: 'expense',
+          amount: 42,
+          startAge: safeBuy,
+          endAge: mortgageEnd,
+          inflationAdjusted: false,
+          enabled: true,
+        },
+      ];
     },
   },
-  barista: {
-    id: 'barista',
-    label: '樂活半退休',
-    subtitle: '40 歲起步・52 歲轉輕鬆工作',
-    config: {
-      ...DEFAULT_CONFIG,
-      currentAge: 40,
-      retireAge: 52,
-      lifeExpectancy: 90,
-      currentAssets: 520,
-      monthlyIncome: 8.5,
-      monthlyExpensePre: 4.8,
-      incomeGrowthRate: 0.02,
-      monthlyExpenseRetire: 5.0,
-      preRetireReturn: 0.062,
-      postRetireReturn: 0.045,
-      volatility: 0.13,
-      laborInsuranceAge: 65,
-      laborInsuranceMonthly: 1.8,
-      laborPensionAge: 60,
-      laborPensionMonthly: 1.0,
-      events: [
+  kids: {
+    id: 'kids',
+    name: '有生小孩的人生',
+    tag: '育兒',
+    description: '預估生產與初期托育 30 萬＋0–22 歲育兒與教育基金（每年 26 萬），可隨時增減胎數或金額。',
+    buildEvents(base) {
+      const birthAge = Math.min(base.lifeExpectancy - 5, base.currentAge + 2);
+      const gradAge = Math.min(base.lifeExpectancy, birthAge + 21);
+      return [
         {
-          id: 'evt-barista-work',
-          name: '半退休咖啡館／教學兼職',
+          id: 'evt-kid-birth',
+          name: '懷孕生產與初期托育設備',
+          category: 'family',
+          type: 'expense',
+          amount: 30,
+          startAge: birthAge,
+          endAge: birthAge,
+          inflationAdjusted: true,
+          enabled: true,
+        },
+        {
+          id: 'evt-kid-edu',
+          name: '子女養育與教育基金（0–22歲）',
+          category: 'family',
+          type: 'expense',
+          amount: 26,
+          startAge: birthAge,
+          endAge: gradAge,
+          inflationAdjusted: true,
+          enabled: true,
+        },
+      ];
+    },
+  },
+  houseAndKids: {
+    id: 'houseAndKids',
+    name: '買房＋生小孩的人生',
+    tag: '雙重目標',
+    description: '同時納入買房頭期與房貸＋子女養育教育，檢驗是否需要加速升職或調整退休年齡。',
+    buildEvents(base) {
+      return [
+        ...LIFE_ARCHETYPES.house.buildEvents(base),
+        ...LIFE_ARCHETYPES.kids.buildEvents(base),
+      ];
+    },
+  },
+  housePromote: {
+    id: 'housePromote',
+    name: '買房＋加速升職衝刺',
+    tag: '升職加薪',
+    description: '在買房人生的基礎上，加入升職加薪與分紅成長計畫，觀察職涯衝刺帶來的改善效果。',
+    patchConfig(base) {
+      return {
+        incomeGrowthRate: Math.min(0.15, (Number(base.incomeGrowthRate) || 0.03) + 0.015),
+      };
+    },
+    buildEvents(base) {
+      const promoAge = Math.min(Math.max(base.currentAge + 1, base.retireAge - 1), base.currentAge + 3);
+      const workEnd = Math.max(promoAge, base.retireAge - 1);
+      return [
+        ...LIFE_ARCHETYPES.house.buildEvents(base),
+        {
+          id: 'evt-career-promo',
+          name: '加速升職加薪／管理職加給',
           category: 'career',
           type: 'income',
           amount: 36,
-          startAge: 52,
-          endAge: 62,
+          startAge: promoAge,
+          endAge: workEnd,
           inflationAdjusted: true,
           enabled: true,
         },
-        {
-          id: 'evt-barista-trip',
-          name: '歐洲慢旅兩個月',
-          category: 'travel',
-          type: 'expense',
-          amount: 60,
-          startAge: 55,
-          endAge: 55,
-          inflationAdjusted: true,
-          enabled: true,
-        },
-      ],
+      ];
     },
   },
 };
 
+/**
+ * Create a new named Life Profile from the user's saved base profile + an archetype overlay.
+ */
+export function createLifeFromArchetype(baseProfile, archetypeId = 'baseline', customName = '') {
+  const cleanBase = extractBaseProfile(baseProfile);
+  const arch = LIFE_ARCHETYPES[archetypeId] || LIFE_ARCHETYPES.baseline;
+  const patch = typeof arch.patchConfig === 'function' ? arch.patchConfig(cleanBase) : {};
+  const merged = {
+    ...DEFAULT_CONFIG,
+    ...cleanBase,
+    ...patch,
+    events: arch.buildEvents({ ...DEFAULT_CONFIG, ...cleanBase }).map((e, i) => ({
+      ...e,
+      id: `${e.id}-${Date.now().toString(36)}-${i}`,
+    })),
+  };
+
+  return {
+    id: `life-${archetypeId}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`,
+    name: (customName || arch.name).trim(),
+    tag: arch.tag,
+    note: arch.description,
+    updatedAt: new Date().toISOString(),
+    config: merged,
+  };
+}
+
+/**
+ * Extract only the user's core personal baseline fields from a config object.
+ */
+export function extractBaseProfile(cfg) {
+  const out = {};
+  for (const key of BASE_PROFILE_KEYS) {
+    if (cfg && key in cfg) {
+      out[key] = cfg[key];
+    } else {
+      out[key] = DEFAULT_CONFIG[key];
+    }
+  }
+  return out;
+}
+
+/**
+ * Create the initial set of saved life profiles for a first-time user.
+ */
+export function createInitialLives(baseProfile = DEFAULT_CONFIG) {
+  return [
+    { ...createLifeFromArchetype(baseProfile, 'baseline'), id: 'life-default-baseline' },
+    { ...createLifeFromArchetype(baseProfile, 'house'), id: 'life-default-house' },
+    { ...createLifeFromArchetype(baseProfile, 'kids'), id: 'life-default-kids' },
+    { ...createLifeFromArchetype(baseProfile, 'houseAndKids'), id: 'life-default-house-kids' },
+  ];
+}
+
+// Keep PRESET_SCENARIOS exported for backwards compatibility with any callers
+export const PRESET_SCENARIOS = {
+  balanced: {
+    id: 'balanced',
+    label: '基準人生',
+    subtitle: '30 歲起步・60 歲退休',
+    config: { ...DEFAULT_CONFIG, events: DEFAULT_EVENTS.map((e) => ({ ...e })) },
+  },
+  house: {
+    id: 'house',
+    label: '有買房子的人生',
+    subtitle: '含頭期款＋30 年房貸',
+    config: createLifeFromArchetype(DEFAULT_CONFIG, 'house').config,
+  },
+  kids: {
+    id: 'kids',
+    label: '有生小孩的人生',
+    subtitle: '含 0–22 歲育兒教育',
+    config: createLifeFromArchetype(DEFAULT_CONFIG, 'kids').config,
+  },
+  houseAndKids: {
+    id: 'houseAndKids',
+    label: '買房＋生小孩',
+    subtitle: '雙重目標壓力試算',
+    config: createLifeFromArchetype(DEFAULT_CONFIG, 'houseAndKids').config,
+  },
+};
+
 export const EVENT_TEMPLATES = [
-  { name: '購屋頭期款', category: 'housing', type: 'expense', amount: 250, duration: 1, inflationAdjusted: true },
-  { name: '房貸固定月繳 (年計)', category: 'housing', type: 'expense', amount: 36, duration: 20, inflationAdjusted: false },
-  { name: '子女教育基金', category: 'family', type: 'expense', amount: 24, duration: 15, inflationAdjusted: true },
-  { name: '退休環遊世界', category: 'travel', type: 'expense', amount: 80, duration: 1, inflationAdjusted: true },
+  { name: '加速升職加薪（每年 +36 萬）', category: 'career', type: 'income', amount: 36, duration: 15, inflationAdjusted: true },
+  { name: '轉職／外派高薪躍升（+60 萬）', category: 'career', type: 'income', amount: 60, duration: 10, inflationAdjusted: true },
+  { name: '購屋頭期款與裝潢', category: 'housing', type: 'expense', amount: 280, duration: 1, inflationAdjusted: true },
+  { name: '30 年固定房貸（每年 42 萬）', category: 'housing', type: 'expense', amount: 42, duration: 30, inflationAdjusted: false },
+  { name: '生小孩育兒與教育（22 年）', category: 'family', type: 'expense', amount: 26, duration: 22, inflationAdjusted: true },
   { name: '半退休兼職／顧問收入', category: 'career', type: 'income', amount: 30, duration: 6, inflationAdjusted: true },
+  { name: '退休環遊世界基金', category: 'travel', type: 'expense', amount: 80, duration: 1, inflationAdjusted: true },
   { name: '租金／股息額外被動收入', category: 'windfall', type: 'income', amount: 18, duration: 20, inflationAdjusted: true },
   { name: '保單滿期金／賣房變現', category: 'windfall', type: 'income', amount: 300, duration: 1, inflationAdjusted: false },
   { name: '長照／重大醫療預備', category: 'health', type: 'expense', amount: 36, duration: 8, inflationAdjusted: true },
@@ -307,7 +369,7 @@ export function percentileSorted(sorted, p) {
  */
 export function resolveEffectiveConfig(rawConfig) {
   const cfg = { ...DEFAULT_CONFIG, ...rawConfig };
-  const currentAge = Math.max(18, Math.min(90, Math.round(Number(cfg.currentAge) || 35)));
+  const currentAge = Math.max(18, Math.min(90, Math.round(Number(cfg.currentAge) || 30)));
   const baseLife = Math.max(currentAge + 1, Math.min(110, Math.round(Number(cfg.lifeExpectancy) || 90)));
   const lifeExpectancy = cfg.stressLongevity ? Math.max(baseLife, 100) : baseLife;
   const retireAge = Math.max(currentAge, Math.min(lifeExpectancy, Math.round(Number(cfg.retireAge) || 60)));
@@ -325,8 +387,9 @@ export function resolveEffectiveConfig(rawConfig) {
     lifeExpectancy,
     currentAssets: Math.max(0, Number(cfg.currentAssets) || 0),
     monthlyIncome: Math.max(0, Number(cfg.monthlyIncome) || 0),
+    annualBonus: Math.max(0, Number(cfg.annualBonus) || 0),
     monthlyExpensePre: Math.max(0, Number(cfg.monthlyExpensePre) || 0),
-    incomeGrowthRate: Math.max(-0.05, Math.min(0.2, Number(cfg.incomeGrowthRate) || 0)),
+    incomeGrowthRate: Math.max(-0.05, Math.min(0.25, Number(cfg.incomeGrowthRate) || 0)),
     monthlyExpenseRetire: Math.max(0, Number(cfg.monthlyExpenseRetire) || 0),
     healthBoostEnabled: Boolean(cfg.healthBoostEnabled),
     healthBoostAge: Math.max(50, Math.min(105, Math.round(Number(cfg.healthBoostAge) || 75))),
@@ -361,10 +424,11 @@ export function buildAnnualSchedule(eff) {
     const isRetired = age >= eff.retireAge;
     const inflFactor = Math.pow(1 + eff.effectiveInflation, t);
     const inflFactorEnd = Math.pow(1 + eff.effectiveInflation, t + 1);
+    const growthFactor = Math.pow(1 + eff.incomeGrowthRate, t);
 
-    const salary = isRetired
-      ? 0
-      : eff.monthlyIncome * 12 * Math.pow(1 + eff.incomeGrowthRate, t);
+    const baseSalary = isRetired ? 0 : eff.monthlyIncome * 12 * growthFactor;
+    const bonus = isRetired ? 0 : eff.annualBonus * growthFactor;
+    const salary = baseSalary + bonus;
 
     const baseExpense = isRetired
       ? eff.monthlyExpenseRetire * 12 * inflFactor
@@ -422,6 +486,8 @@ export function buildAnnualSchedule(eff) {
       isRetired,
       inflFactor,
       inflFactorEnd,
+      baseSalary,
+      bonus,
       salary,
       laborInsurance,
       laborPension,
@@ -449,7 +515,6 @@ function stepAssetBalance(startAssets, netCashflow, annualReturn) {
     const endAssets = startAssets + netCashflow + investGain;
     return { investGain, endAssets };
   }
-  // When assets are depleted (<= 0), no investment profit is earned on negative balance.
   return { investGain: 0, endAssets: startAssets + netCashflow };
 }
 
@@ -470,6 +535,13 @@ export function runSimulation(rawConfig) {
   let retirementAssetsNominal = eff.currentAssets;
   let retirementAssetsReal = eff.currentAssets;
 
+  // Salary projection tracking
+  let lifetimeSalaryNominal = 0;
+  let lifetimeSalaryReal = 0;
+  let finalWorkingYearSalaryNominal = 0;
+  let finalWorkingYearSalaryReal = 0;
+  let finalWorkingAge = null;
+
   // FI target (4% rule reference in today's TWD)
   const annualRetireSpendToday = eff.monthlyExpenseRetire * 12;
   const annualLaborInsToday = eff.laborInsuranceMonthly * 12 * eff.effectiveHaircut;
@@ -477,13 +549,12 @@ export function runSimulation(rawConfig) {
   const annualPensionToday = annualLaborInsToday + annualLaborPenToday;
   const fiTargetGross = annualRetireSpendToday * 25;
 
-  // Net target at retireAge accounts for pension bridge years before claim ages + healthcare reserve
   const bridgeLaborIns = Math.max(0, eff.laborInsuranceAge - eff.retireAge) * annualLaborInsToday;
   const bridgeLaborPen = Math.max(0, eff.laborPensionAge - eff.retireAge) * annualLaborPenToday;
   const healthcareYears = eff.healthBoostEnabled
     ? Math.max(0, eff.lifeExpectancy - Math.max(eff.retireAge, eff.healthBoostAge) + 1)
     : 0;
-  const healthcareReserve = healthcareYears * eff.healthBoostMonthly * 12 * 0.75; // discounted present buffer
+  const healthcareReserve = healthcareYears * eff.healthBoostMonthly * 12 * 0.75;
   const fiTargetNet = Math.min(
     fiTargetGross + healthcareReserve,
     Math.max(0, annualRetireSpendToday - annualPensionToday) * 25 +
@@ -500,6 +571,16 @@ export function runSimulation(rawConfig) {
     if (row.age === eff.retireAge) {
       retirementAssetsNominal = startAssets;
       retirementAssetsReal = startAssets / row.inflFactor;
+    }
+
+    if (!row.isRetired) {
+      const workIncomeNominal = row.salary + row.eventIncome;
+      const workIncomeReal = workIncomeNominal / row.inflFactor;
+      lifetimeSalaryNominal += workIncomeNominal;
+      lifetimeSalaryReal += workIncomeReal;
+      finalWorkingYearSalaryNominal = workIncomeNominal;
+      finalWorkingYearSalaryReal = workIncomeReal;
+      finalWorkingAge = row.age;
     }
 
     let expectedReturn = row.isRetired ? eff.postRetireReturn : eff.preRetireReturn;
@@ -525,9 +606,9 @@ export function runSimulation(rawConfig) {
       fiGrossReachedAge = row.age;
     }
 
-    // Portfolio withdrawal needed to cover deficit (in nominal & real terms)
     const portfolioWithdrawal = row.netCashflow < 0 ? Math.min(Math.max(0, startAssets), -row.netCashflow) : 0;
-    const fundingShortfall = row.netCashflow < 0 && endAssets < 0 ? Math.abs(Math.min(0, startAssets + row.netCashflow)) : 0;
+    const fundingShortfall =
+      row.netCashflow < 0 && endAssets < 0 ? Math.abs(Math.min(0, startAssets + row.netCashflow)) : 0;
 
     deterministic[t] = {
       ...row,
@@ -538,7 +619,8 @@ export function runSimulation(rawConfig) {
       investGainReal: investGain / row.inflFactorEnd,
       endAssetsNominal: endAssets,
       endAssetsReal,
-      // Real cashflows (in year-t today's TWD)
+      baseSalaryReal: row.baseSalary / row.inflFactor,
+      bonusReal: row.bonus / row.inflFactor,
       salaryReal: row.salary / row.inflFactor,
       laborInsuranceReal: row.laborInsurance / row.inflFactor,
       laborPensionReal: row.laborPension / row.inflFactor,
@@ -558,13 +640,30 @@ export function runSimulation(rawConfig) {
     assets = endAssets;
   }
 
+  // Salary milestones for the user's Future Salary Estimator card
+  const salaryMilestones = [];
+  const workingRows = deterministic.filter((r) => !r.isRetired);
+  if (workingRows.length > 0) {
+    const pickIndices = new Set([0, Math.min(5, workingRows.length - 1), Math.min(10, workingRows.length - 1), workingRows.length - 1]);
+    for (const idx of [...pickIndices].sort((a, b) => a - b)) {
+      const r = workingRows[idx];
+      salaryMilestones.push({
+        age: r.age,
+        annualNominal: r.salary + r.eventIncome,
+        annualReal: r.salaryReal + r.eventIncomeReal,
+        baseNominal: r.baseSalary,
+        bonusNominal: r.bonus,
+        eventIncomeNominal: r.eventIncome,
+      });
+    }
+  }
+
   // 2. Monte Carlo Simulation
   const runs = eff.monteCarloRuns;
   const rng = createSeededRng(eff.seed);
   const preVol = eff.volatility;
-  const postVol = eff.volatility * 0.7; // Conservative glide path post-retirement
+  const postVol = eff.volatility * 0.7;
 
-  // Store nominal end-of-year wealth per year across runs: columns[t][runIdx]
   const columnsNominal = Array.from({ length: totalYears }, () => new Float64Array(runs));
   let successCount = 0;
   let depletedRunsCount = 0;
@@ -630,8 +729,12 @@ export function runSimulation(rawConfig) {
   const retireIdx = Math.max(0, Math.min(totalYears - 1, eff.retireAge - eff.currentAge));
   const retirePct = percentiles[retireIdx];
 
-  const preRetireMonthlySavings = eff.monthlyIncome - eff.monthlyExpensePre;
-  const savingsRate = eff.monthlyIncome > 0 ? preRetireMonthlySavings / eff.monthlyIncome : 0;
+  const currentAnnualCompensation = eff.monthlyIncome * 12 + eff.annualBonus;
+  const currentMonthlyAvgIncome = currentAnnualCompensation / 12;
+  const preRetireAnnualSavings = currentAnnualCompensation - eff.monthlyExpensePre * 12;
+  const preRetireMonthlySavings = preRetireAnnualSavings / 12;
+  const savingsRate = currentAnnualCompensation > 0 ? preRetireAnnualSavings / currentAnnualCompensation : 0;
+
   const postRetireMonthlyPensionToday =
     eff.laborInsuranceMonthly * eff.effectiveHaircut + eff.laborPensionMonthly;
   const postRetireMonthlyGapToday = Math.max(0, eff.monthlyExpenseRetire - postRetireMonthlyPensionToday);
@@ -674,8 +777,17 @@ export function runSimulation(rawConfig) {
       finalP90Real: lastPct.real.p90,
       peakRealAssets,
       peakRealAge,
+      currentAnnualCompensation,
+      currentMonthlyAvgIncome,
+      preRetireAnnualSavings,
       preRetireMonthlySavings,
       savingsRate,
+      lifetimeSalaryNominal,
+      lifetimeSalaryReal,
+      finalWorkingYearSalaryNominal,
+      finalWorkingYearSalaryReal,
+      finalWorkingAge,
+      salaryMilestones,
       postRetireMonthlyPensionToday,
       postRetireMonthlyGapToday,
       pensionReplacementRatio,
@@ -699,6 +811,13 @@ export function runSensitivityAnalysis(rawConfig) {
 
   const scenarios = [
     {
+      id: 'promote-growth-2pct',
+      title: '加速升職（年薪成長率 +2%）',
+      detail: `薪資成長率 ${(eff.incomeGrowthRate * 100).toFixed(1)}% → ${((eff.incomeGrowthRate + 0.02) * 100).toFixed(1)}%`,
+      applicable: eff.retireAge > eff.currentAge,
+      patch: { incomeGrowthRate: eff.incomeGrowthRate + 0.02 },
+    },
+    {
       id: 'delay-retire-3',
       title: '延後退休 3 年',
       detail: `退休年齡 ${eff.retireAge} → ${Math.min(eff.lifeExpectancy, eff.retireAge + 3)} 歲`,
@@ -708,9 +827,10 @@ export function runSensitivityAnalysis(rawConfig) {
     {
       id: 'save-more-10k',
       title: '退休前每月多存 1 萬元',
-      detail: eff.monthlyExpensePre >= 1
-        ? `退休前月支出 ${eff.monthlyExpensePre.toFixed(1)} → ${(eff.monthlyExpensePre - 1).toFixed(1)} 萬`
-        : `退休前月收入 ${eff.monthlyIncome.toFixed(1)} → ${(eff.monthlyIncome + 1).toFixed(1)} 萬`,
+      detail:
+        eff.monthlyExpensePre >= 1
+          ? `退休前月支出 ${eff.monthlyExpensePre.toFixed(1)} → ${(eff.monthlyExpensePre - 1).toFixed(1)} 萬`
+          : `退休前月薪 ${eff.monthlyIncome.toFixed(1)} → ${(eff.monthlyIncome + 1).toFixed(1)} 萬`,
       applicable: eff.retireAge > eff.currentAge,
       patch:
         eff.monthlyExpensePre >= 1
@@ -719,20 +839,10 @@ export function runSensitivityAnalysis(rawConfig) {
     },
     {
       id: 'cut-retire-spend-5k',
-      title: '退休後每月生活費減少 5 千元',
+      title: '退休後每月少花 5 千元',
       detail: `退休月花費 ${eff.monthlyExpenseRetire.toFixed(1)} → ${Math.max(1, eff.monthlyExpenseRetire - 0.5).toFixed(1)} 萬`,
       applicable: eff.monthlyExpenseRetire > 1.5,
       patch: { monthlyExpenseRetire: Math.max(1, eff.monthlyExpenseRetire - 0.5) },
-    },
-    {
-      id: 'boost-return-1pct',
-      title: '資產配置優化（報酬率 +1%）',
-      detail: `退休前後報酬率 ${(eff.preRetireReturn * 100).toFixed(1)}%/${(eff.postRetireReturn * 100).toFixed(1)}% → ${((eff.preRetireReturn + 0.01) * 100).toFixed(1)}%/${((eff.postRetireReturn + 0.01) * 100).toFixed(1)}%`,
-      applicable: true,
-      patch: {
-        preRetireReturn: eff.preRetireReturn + 0.01,
-        postRetireReturn: eff.postRetireReturn + 0.01,
-      },
     },
   ];
 
@@ -753,7 +863,6 @@ export function runSensitivityAnalysis(rawConfig) {
       };
     });
 
-  // Stress test matrix (always computed cleanly against baseline without stress flags)
   const cleanCfg = {
     ...fastCfg,
     stressCrash: false,
@@ -765,7 +874,11 @@ export function runSensitivityAnalysis(rawConfig) {
 
   const stressDefs = [
     { key: 'stressCrash', label: '退休首年遇 -30% 股災', desc: '測試報酬順序風險（Sequence Risk）' },
-    { key: 'stressHighInflation', label: '高通膨時代（+1.5%）', desc: `年通膨 ${(cleanBase.config.inflationRate * 100).toFixed(1)}% → ${((cleanBase.config.inflationRate + 0.015) * 100).toFixed(1)}%` },
+    {
+      key: 'stressHighInflation',
+      label: '高通膨時代（+1.5%）',
+      desc: `年通膨 ${(cleanBase.config.inflationRate * 100).toFixed(1)}% → ${((cleanBase.config.inflationRate + 0.015) * 100).toFixed(1)}%`,
+    },
     { key: 'stressLongevity', label: '百歲長壽風險', desc: '模擬壽命延長至 100 歲' },
     { key: 'stressPensionCut', label: '勞保年金改革打七折', desc: '勞保老年給付調降至 70%' },
   ];
@@ -824,7 +937,8 @@ export function exportLedgerCsv(simResult, mode = 'real') {
     '年齡',
     '階段',
     `期初資產_${unit}`,
-    `工作薪資_${unit}`,
+    `基本年薪_${unit}`,
+    `年終分紅_${unit}`,
     `勞保年金_${unit}`,
     `勞退月領_${unit}`,
     `事件收入_${unit}`,
@@ -840,13 +954,17 @@ export function exportLedgerCsv(simResult, mode = 'real') {
   const rows = simResult.deterministic.map((r) => {
     const pick = (nom, real) => (isReal ? real : nom).toFixed(2);
     const evts = r.activeEvents
-      .map((e) => `${e.name}(${e.type === 'income' ? '+' : '-'}${(isReal ? e.realAmount : e.nominalAmount).toFixed(1)}萬)`)
+      .map(
+        (e) =>
+          `${e.name}(${e.type === 'income' ? '+' : '-'}${(isReal ? e.realAmount : e.nominalAmount).toFixed(1)}萬)`
+      )
       .join('；');
     return [
       r.age,
       r.isRetired ? '退休期' : '累積期',
       pick(r.startAssetsNominal, r.startAssetsReal),
-      pick(r.salary, r.salaryReal),
+      pick(r.baseSalary, r.baseSalaryReal),
+      pick(r.bonus, r.bonusReal),
       pick(r.laborInsurance, r.laborInsuranceReal),
       pick(r.laborPension, r.laborPensionReal),
       pick(r.eventIncome, r.eventIncomeReal),

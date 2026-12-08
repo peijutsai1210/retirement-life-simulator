@@ -3,6 +3,10 @@ import assert from 'node:assert/strict';
 import {
   DEFAULT_CONFIG,
   PRESET_SCENARIOS,
+  LIFE_ARCHETYPES,
+  createLifeFromArchetype,
+  createInitialLives,
+  extractBaseProfile,
   runSimulation,
   runSensitivityAnalysis,
   exportLedgerCsv,
@@ -17,6 +21,7 @@ test('zero real return preserves real purchasing power with zero cashflows', () 
     lifeExpectancy: 70,
     currentAssets: 500,
     monthlyIncome: 0,
+    annualBonus: 0,
     monthlyExpensePre: 0,
     monthlyExpenseRetire: 0,
     healthBoostEnabled: false,
@@ -40,6 +45,79 @@ test('zero real return preserves real purchasing power with zero cashflows', () 
   assert.equal(res.summary.depletionAge, null);
 });
 
+test('monthly salary and annual bonus grow with incomeGrowthRate and sum into lifetime salary', () => {
+  const res = runSimulation({
+    ...DEFAULT_CONFIG,
+    currentAge: 30,
+    retireAge: 33,
+    lifeExpectancy: 35,
+    currentAssets: 0,
+    monthlyIncome: 5.0, // 60 萬/年
+    annualBonus: 20,    // 20 萬/年 -> 第 0 年合計 80 萬
+    incomeGrowthRate: 0.1, // 10%
+    monthlyExpensePre: 0,
+    monthlyExpenseRetire: 0,
+    healthBoostEnabled: false,
+    laborInsuranceMonthly: 0,
+    laborPensionMonthly: 0,
+    preRetireReturn: 0,
+    postRetireReturn: 0,
+    inflationRate: 0,
+    volatility: 0,
+    events: [],
+    monteCarloRuns: 50,
+  });
+
+  // Year 0 (30): 60 + 20 = 80
+  // Year 1 (31): 66 + 22 = 88
+  // Year 2 (32): 72.6 + 24.2 = 96.8
+  // Total = 264.8
+  assert.ok(Math.abs(res.deterministic[0].baseSalary - 60) < 1e-9);
+  assert.ok(Math.abs(res.deterministic[0].bonus - 20) < 1e-9);
+  assert.ok(Math.abs(res.deterministic[1].salary - 88) < 1e-9);
+  assert.ok(Math.abs(res.deterministic[2].salary - 96.8) < 1e-9);
+  assert.equal(res.deterministic[3].salary, 0);
+  assert.ok(Math.abs(res.summary.currentAnnualCompensation - 80) < 1e-9);
+  assert.ok(Math.abs(res.summary.lifetimeSalaryNominal - 264.8) < 1e-9);
+  assert.ok(res.summary.salaryMilestones.length >= 2);
+});
+
+test('createLifeFromArchetype preserves user saved base profile (age, retireAge, lifespan, salary, bonus, expenses)', () => {
+  const myBase = extractBaseProfile({
+    ...DEFAULT_CONFIG,
+    currentAge: 30,
+    retireAge: 55,
+    lifeExpectancy: 95,
+    currentAssets: 220,
+    monthlyIncome: 8.0,
+    annualBonus: 32,
+    monthlyExpensePre: 4.2,
+    monthlyExpenseRetire: 5.5,
+  });
+
+  for (const archId of Object.keys(LIFE_ARCHETYPES)) {
+    const life = createLifeFromArchetype(myBase, archId, `自訂-${archId}`);
+    assert.equal(life.name, `自訂-${archId}`);
+    assert.equal(life.config.currentAge, 30);
+    assert.equal(life.config.retireAge, 55);
+    assert.equal(life.config.lifeExpectancy, 95);
+    assert.equal(life.config.currentAssets, 220);
+    assert.equal(life.config.monthlyIncome, 8.0);
+    assert.equal(life.config.annualBonus, 32);
+    assert.equal(life.config.monthlyExpensePre, 4.2);
+    assert.equal(life.config.monthlyExpenseRetire, 5.5);
+    assert.ok(life.config.events.length >= 1);
+  }
+
+  const initialLives = createInitialLives(myBase);
+  assert.equal(initialLives.length, 4);
+  for (const lf of initialLives) {
+    assert.equal(lf.config.currentAge, 30);
+    assert.equal(lf.config.retireAge, 55);
+    assert.equal(lf.config.lifeExpectancy, 95);
+  }
+});
+
 test('asset depletion is accurately detected and no phantom returns accrue after zero', () => {
   const res = runSimulation({
     ...DEFAULT_CONFIG,
@@ -48,6 +126,7 @@ test('asset depletion is accurately detected and no phantom returns accrue after
     lifeExpectancy: 70,
     currentAssets: 100,
     monthlyIncome: 0,
+    annualBonus: 0,
     monthlyExpensePre: 0,
     monthlyExpenseRetire: 5, // 60 萬/年
     healthBoostEnabled: false,
@@ -61,8 +140,6 @@ test('asset depletion is accurately detected and no phantom returns accrue after
     monteCarloRuns: 50,
   });
 
-  // Year 0 (age 60): 100 - 60 = 40
-  // Year 1 (age 61): 40 - 60 = -20 -> depleted at age 61
   assert.equal(res.deterministic[0].endAssetsNominal, 40);
   assert.equal(res.deterministic[1].endAssetsNominal, -20);
   assert.equal(res.deterministic[2].investGainNominal, 0);
@@ -79,6 +156,7 @@ test('pensions activate at exact claim ages and respect haircut factor', () => {
     lifeExpectancy: 66,
     currentAssets: 1000,
     monthlyIncome: 0,
+    annualBonus: 0,
     monthlyExpensePre: 0,
     monthlyExpenseRetire: 0,
     healthBoostEnabled: false,
@@ -110,6 +188,7 @@ test('life events apply across startAge..endAge and respect enabled + inflationA
     lifeExpectancy: 45,
     currentAssets: 1000,
     monthlyIncome: 0,
+    annualBonus: 0,
     monthlyExpensePre: 0,
     monthlyExpenseRetire: 0,
     healthBoostEnabled: false,
@@ -117,7 +196,7 @@ test('life events apply across startAge..endAge and respect enabled + inflationA
     laborPensionMonthly: 0,
     preRetireReturn: 0,
     postRetireReturn: 0,
-    inflationRate: 0.1, // 10% for easy verification
+    inflationRate: 0.1,
     volatility: 0,
     events: [
       {
@@ -160,7 +239,7 @@ test('life events apply across startAge..endAge and respect enabled + inflationA
   const byAge = Object.fromEntries(res.deterministic.map((r) => [r.age, r]));
   assert.equal(byAge[40].eventExpense, 0);
   assert.equal(byAge[41].eventExpense, 30);
-  assert.ok(Math.abs(byAge[41].eventIncome - 55) < 1e-9); // 50 * 1.1^1
+  assert.ok(Math.abs(byAge[41].eventIncome - 55) < 1e-9);
   assert.equal(byAge[42].eventExpense, 30);
   assert.equal(byAge[43].eventExpense, 0);
 });
@@ -203,11 +282,13 @@ test('all preset scenarios and sensitivity analysis execute cleanly', () => {
   assert.equal(sens.stressMatrix.length, 4);
 });
 
-test('CSV export and currency formatting work properly', () => {
+test('CSV export includes base salary and bonus columns and formats currency', () => {
   const sim = runSimulation({ ...DEFAULT_CONFIG, monteCarloRuns: 60 });
   const csv = exportLedgerCsv(sim, 'real');
   const lines = csv.trim().split('\n');
   assert.equal(lines.length, sim.deterministic.length + 1);
+  assert.ok(lines[0].includes('基本年薪'));
+  assert.ok(lines[0].includes('年終分紅'));
   assert.equal(formatWan(12500), '1.25 億');
   assert.equal(formatWan(3420), '3,420 萬');
   assert.equal(formatWan(-42.5), '-42.5 萬');
