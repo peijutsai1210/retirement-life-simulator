@@ -10,11 +10,12 @@ import {
   formatWan,
   exportLedgerCsv,
 } from './engine.js';
-import { renderWealthChart, renderCashflowChart } from './charts.js';
+import { renderWealthChart, updateWealthCursor, renderCashflowChart } from './charts.js';
 
 const STORAGE_KEY_V2 = 'retirement_life_simulator_lives_v2';
 const STORAGE_KEY_V1 = 'retirement_life_simulator_state_v1';
 const THEME_KEY = 'retirement_life_simulator_theme_v1';
+const GAUGE_CIRCUMFERENCE = 2 * Math.PI * 26; // 163.36
 
 const state = {
   baseProfile: extractBaseProfile(DEFAULT_CONFIG),
@@ -25,8 +26,18 @@ const state = {
   showP90: true,
   activeVTab: 'wealth',
   ledgerFilter: 'all',
+  expandedEventId: null,
+  // Life Time-Machine state
+  scrubAge: null,
+  tmPlaying: false,
+  tmSpeed: 1, // 1x or 2x
+  tmTimer: null,
+  // Cached simulation & animation state
   lastSim: null,
-  lastSimMap: new Map(), // lifeId -> fast sim summary for cards & compare table
+  lastSimMap: new Map(),
+  prevKpiValues: {},
+  isSliderDragging: false,
+  shouldAnimateChart: true,
 };
 
 function clone(obj) {
@@ -53,6 +64,113 @@ function getActiveLife() {
 function getCompareLife() {
   if (!state.compareLifeId || state.compareLifeId === state.activeLifeId) return null;
   return state.lives.find((l) => l.id === state.compareLifeId) || null;
+}
+
+/* ==========================================================================
+   Toast Feedback with Undo Support
+   ========================================================================== */
+
+function showToast(message, { undoAction = null, duration = 4200 } = {}) {
+  const container = document.getElementById('toast-container');
+  if (!container) return;
+
+  const toast = document.createElement('div');
+  toast.className = 'toast';
+  toast.innerHTML = `<span>${escapeHtml(message)}</span>`;
+
+  if (typeof undoAction === 'function') {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'toast-undo';
+    btn.textContent = '復原';
+    btn.addEventListener('click', () => {
+      undoAction();
+      toast.remove();
+    });
+    toast.appendChild(btn);
+  }
+
+  container.appendChild(toast);
+  while (container.children.length > 3) {
+    container.firstElementChild?.remove();
+  }
+
+  setTimeout(() => {
+    if (!toast.isConnected) return;
+    toast.style.transition = 'opacity 0.22s ease, transform 0.22s ease';
+    toast.style.opacity = '0';
+    toast.style.transform = 'translateY(8px)';
+    setTimeout(() => toast.remove(), 230);
+  }, duration);
+}
+
+/* ==========================================================================
+   Rolling KPI Counter Animation & Slider Fill Tracks
+   ========================================================================== */
+
+const activeRollRafs = new Map();
+
+function animateKpiValue(el, key, targetVal, formatter, { instant = false } = {}) {
+  if (!el) return;
+  if (activeRollRafs.has(key)) {
+    cancelAnimationFrame(activeRollRafs.get(key));
+    activeRollRafs.delete(key);
+  }
+
+  const prev = state.prevKpiValues[key];
+  state.prevKpiValues[key] = targetVal;
+
+  if (instant || prev === undefined || !Number.isFinite(prev) || !Number.isFinite(targetVal) || Math.abs(targetVal - prev) < 0.05) {
+    el.textContent = formatter(targetVal);
+    return;
+  }
+
+  const start = performance.now();
+  const dur = 340;
+  function tick(now) {
+    const t = Math.min(1, (now - start) / dur);
+    const eased = 1 - Math.pow(1 - t, 3);
+    const cur = prev + (targetVal - prev) * eased;
+    el.textContent = formatter(cur);
+    if (t < 1) {
+      activeRollRafs.set(key, requestAnimationFrame(tick));
+    } else {
+      activeRollRafs.delete(key);
+      el.textContent = formatter(targetVal);
+    }
+  }
+  activeRollRafs.set(key, requestAnimationFrame(tick));
+}
+
+function updateRangeFill(rangeEl) {
+  if (!rangeEl || rangeEl.type !== 'range') return;
+  const min = Number(rangeEl.min) || 0;
+  const max = Number(rangeEl.max) || 100;
+  const val = Number(rangeEl.value);
+  const pct = max > min ? Math.max(0, Math.min(100, ((val - min) / (max - min)) * 100)) : 0;
+  rangeEl.style.setProperty('--fill', `${pct.toFixed(1)}%`);
+}
+
+function updateAllRangeFills() {
+  document.querySelectorAll('input[type="range"]').forEach(updateRangeFill);
+}
+
+function positionTabIndicators() {
+  const cTabs = document.getElementById('control-tabs');
+  const cBar = document.getElementById('control-ink-bar');
+  const activeCTab = cTabs?.querySelector('.control-tab.active');
+  if (cBar && activeCTab) {
+    cBar.style.width = `${activeCTab.offsetWidth}px`;
+    cBar.style.transform = `translateX(${activeCTab.offsetLeft}px)`;
+  }
+
+  const vTabs = document.getElementById('viz-tabs');
+  const vPill = document.getElementById('viz-pill-indicator');
+  const activeVTab = vTabs?.querySelector('.viz-tab.active');
+  if (vPill && activeVTab) {
+    vPill.style.width = `${activeVTab.offsetWidth}px`;
+    vPill.style.transform = `translateX(${activeVTab.offsetLeft}px)`;
+  }
 }
 
 /* ==========================================================================
@@ -86,6 +204,10 @@ function showSaveStatus(message) {
   const pill = document.getElementById('save-status-pill');
   if (!pill) return;
   pill.textContent = message || `已儲存 ${formatTimeNow()}`;
+  pill.classList.remove('flash');
+  void pill.offsetWidth;
+  pill.classList.add('flash');
+  setTimeout(() => pill.classList.remove('flash'), 260);
 }
 
 function saveAllToStorage(customMsg = '') {
@@ -142,7 +264,6 @@ function loadAllFromStorage() {
     }
   }
 
-  // Graceful migration from v1 storage if present
   const rawV1 = safeGetStorage(STORAGE_KEY_V1);
   if (rawV1) {
     try {
@@ -155,7 +276,6 @@ function loadAllFromStorage() {
         state.activeLifeId = state.lives[0].id;
         state.mode = parsed.mode === 'nominal' ? 'nominal' : 'real';
         saveAllToStorage('已還原先前設定');
-        return;
       }
     } catch {
       // Fallback to defaults
@@ -181,7 +301,7 @@ function applyTheme(theme) {
 }
 
 /* ==========================================================================
-   Sync Controls <-> Active Life Config (Bug-free Typing + Instant Save)
+   Sync Controls <-> Active Life Config
    ========================================================================== */
 
 function syncInputsFromState(forceAll = false) {
@@ -208,6 +328,12 @@ function syncInputsFromState(forceAll = false) {
     }
   });
 
+  // Highlight active stress toggle cards
+  document.getElementById('stress-card-crash')?.classList.toggle('is-active', Boolean(cfg.stressCrash));
+  document.getElementById('stress-card-inflation')?.classList.toggle('is-active', Boolean(cfg.stressHighInflation));
+  document.getElementById('stress-card-longevity')?.classList.toggle('is-active', Boolean(cfg.stressLongevity));
+  document.getElementById('stress-card-pension')?.classList.toggle('is-active', Boolean(cfg.stressPensionCut));
+
   const healthFields = document.getElementById('health-boost-fields');
   if (healthFields) {
     healthFields.style.display = cfg.healthBoostEnabled ? 'flex' : 'none';
@@ -220,6 +346,7 @@ function syncInputsFromState(forceAll = false) {
   if (delBtn) delBtn.disabled = state.lives.length <= 1;
 
   updateLiveInputHints(cfg);
+  updateAllRangeFills();
   renderEventList();
 }
 
@@ -247,15 +374,12 @@ function updateLiveInputHints(cfg) {
   }
 }
 
-/**
- * Update a config field from an input control.
- * When `commit` is false (live typing in a number box), never prematurely snap/clamp
- * age relationships mid-keystroke so typing "30" or "85" never jumps or gets lost!
- */
-function updateConfigField(key, rawValue, { isPercent = false, isBoolean = false, commit = false } = {}) {
+function updateConfigField(key, rawValue, { isPercent = false, isBoolean = false, commit = false, fromSlider = false } = {}) {
   const life = getActiveLife();
   if (!life) return;
   const cfg = life.config;
+
+  state.isSliderDragging = fromSlider;
 
   if (isBoolean) {
     cfg[key] = Boolean(rawValue);
@@ -267,7 +391,6 @@ function updateConfigField(key, rawValue, { isPercent = false, isBoolean = false
     if (!Number.isFinite(val)) return;
     if (isPercent) val = val / 100;
 
-    // While user is mid-keystroke on age fields, skip impossible intermediate digits (like "3" on the way to "30")
     if (!commit) {
       if (key === 'currentAge' && (val < 18 || val > 90)) return;
       if (key === 'retireAge' && (val < 18 || val > 105)) return;
@@ -283,31 +406,29 @@ function updateConfigField(key, rawValue, { isPercent = false, isBoolean = false
       cfg.lifeExpectancy = Math.max(cfg.currentAge + 1, Math.min(110, Math.round(Number(cfg.lifeExpectancy) || 90)));
       cfg.retireAge = Math.max(cfg.currentAge, Math.min(cfg.lifeExpectancy, Math.round(Number(cfg.retireAge) || 60)));
     } else {
-      // Only push sibling forward when dragging slider or typing a valid larger currentAge
       if (key === 'currentAge' && cfg.retireAge < val) cfg.retireAge = val;
       if (key === 'retireAge' && cfg.lifeExpectancy <= val) cfg.lifeExpectancy = Math.min(110, val + 5);
     }
   }
 
-  // Keep user's baseProfile synced with their latest core parameters
   if (BASE_PROFILE_KEYS.includes(key)) {
     state.baseProfile[key] = cfg[key];
   }
   life.updatedAt = new Date().toISOString();
 
   saveAllToStorage();
-  syncInputsFromState(commit);
+  syncInputsFromState(commit && !fromSlider);
   scheduleRender();
 }
 
 /* ==========================================================================
-   Parallel Life Profiles Bar & Comparison Dropdown
+   Parallel Life Profiles Bar (with Animated Mini Success Bars)
    ========================================================================== */
 
 function computeAllLivesFastSummaries() {
   state.lastSimMap.clear();
   for (const life of state.lives) {
-    const sim = runSimulation({ ...life.config, monteCarloRuns: 220 });
+    const sim = runSimulation({ ...life.config, monteCarloRuns: 200 });
     state.lastSimMap.set(life.id, sim);
   }
 }
@@ -332,11 +453,17 @@ function renderLivesHub() {
         <span class="life-card-name" title="${escapeHtml(life.name)}">${escapeHtml(life.name)}</span>
         <span class="status-badge ${level} mono">${sr.toFixed(0)}%</span>
       </div>
+      <div class="life-mini-bar"><div class="life-mini-bar-fill ${level}" style="width:${Math.max(4, sr).toFixed(1)}%;"></div></div>
       <div class="life-card-meta mono">${life.config.currentAge}→${life.config.retireAge}歲退・壽命${life.config.lifeExpectancy}歲</div>
     `;
     btn.addEventListener('click', () => {
       if (state.activeLifeId === life.id) return;
+      stopTimeMachine();
       state.activeLifeId = life.id;
+      state.expandedEventId = null;
+      state.scrubAge = life.config.currentAge;
+      state.shouldAnimateChart = true;
+      state.isSliderDragging = false;
       if (state.compareLifeId === life.id) state.compareLifeId = '';
       saveAllToStorage(`已切換至「${life.name}」`);
       syncInputsFromState(true);
@@ -345,7 +472,6 @@ function renderLivesHub() {
     row.appendChild(btn);
   }
 
-  // Update compare dropdown
   const select = document.getElementById('compare-life-select');
   if (select) {
     const others = state.lives.filter((l) => l.id !== state.activeLifeId);
@@ -362,7 +488,7 @@ function renderLivesHub() {
 }
 
 /* ==========================================================================
-   Life Events Templates & List
+   Interactive Expandable Life Events (Live Inline Slider & Age Editing!)
    ========================================================================== */
 
 function renderEventTemplates() {
@@ -383,18 +509,16 @@ function renderEventTemplates() {
           ? cfg.retireAge
           : tpl.category === 'health'
             ? Math.max(cfg.retireAge, 78)
-            : tpl.category === 'career' && tpl.name.includes('升職')
-              ? Math.min(cfg.retireAge - 1, cfg.currentAge + 3)
-              : tpl.category === 'career' && tpl.name.includes('半退休')
-                ? cfg.retireAge
-                : Math.min(cfg.retireAge - 1, cfg.currentAge + 3);
+            : tpl.name.includes('半退休')
+              ? cfg.retireAge
+              : Math.min(cfg.retireAge - 1, cfg.currentAge + 3);
       const safeStart = Math.max(cfg.currentAge, Math.min(cfg.lifeExpectancy, startAge));
       const safeEnd =
-        tpl.category === 'career' && (tpl.name.includes('升職') || tpl.name.includes('跳槽'))
+        tpl.name.includes('升職') || tpl.name.includes('跳槽')
           ? Math.max(safeStart, cfg.retireAge - 1)
           : Math.min(cfg.lifeExpectancy, safeStart + tpl.duration - 1);
 
-      cfg.events.push({
+      const newEvt = {
         id: `evt-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
         name: tpl.name,
         category: tpl.category,
@@ -404,9 +528,19 @@ function renderEventTemplates() {
         endAge: safeEnd,
         inflationAdjusted: tpl.inflationAdjusted,
         enabled: true,
-      });
+      };
+      cfg.events.push(newEvt);
+      state.expandedEventId = newEvt.id;
       life.updatedAt = new Date().toISOString();
-      saveAllToStorage(`已新增事件「${tpl.name}」`);
+      saveAllToStorage(`已新增「${tpl.name}」`);
+      showToast(`已加入「${tpl.name}」`, {
+        undoAction: () => {
+          cfg.events = cfg.events.filter((x) => x.id !== newEvt.id);
+          saveAllToStorage('已復原新增事件');
+          renderEventList();
+          scheduleRender();
+        },
+      });
       renderEventList();
       scheduleRender();
     });
@@ -430,18 +564,51 @@ function renderEventList() {
       const spanText = isOneTime ? `${evt.startAge} 歲（單次）` : `${evt.startAge}–${evt.endAge} 歲（每年）`;
       const inflText = evt.inflationAdjusted !== false ? '隨通膨' : '固定名目';
       const sign = evt.type === 'income' ? '+' : '-';
+      const isExpanded = state.expandedEventId === evt.id;
+      const sliderMax = Math.max(500, Math.ceil((Number(evt.amount) || 50) * 2 / 50) * 50);
+
       return `
-        <div class="event-item ${evt.enabled ? '' : 'disabled'}" data-eid="${escapeHtml(evt.id)}">
-          <div class="event-left">
-            <input type="checkbox" class="evt-toggle" ${evt.enabled ? 'checked' : ''} aria-label="啟用 ${escapeHtml(evt.name)}" />
-            <div class="event-info">
-              <div class="event-name" title="${escapeHtml(evt.name)}">${escapeHtml(evt.name)}</div>
-              <div class="event-meta">${spanText}・${inflText}</div>
+        <div class="event-item ${evt.enabled ? '' : 'disabled'} ${isExpanded ? 'expanded' : ''}" data-eid="${escapeHtml(evt.id)}">
+          <div class="event-summary-row">
+            <div class="event-left">
+              <input type="checkbox" class="evt-toggle" ${evt.enabled ? 'checked' : ''} aria-label="啟用 ${escapeHtml(evt.name)}" />
+              <div class="event-info evt-expand-trigger" title="點擊展開即時調整金額與年齡">
+                <div class="event-name">${escapeHtml(evt.name)}</div>
+                <div class="event-meta">${spanText}・${inflText}</div>
+              </div>
+            </div>
+            <div class="event-right">
+              <span class="event-amt mono ${evt.type}">${sign}${evt.amount}萬</span>
+              <button type="button" class="icon-btn evt-expand-trigger" title="${isExpanded ? '收合編輯' : '展開即時編輯'}" aria-label="編輯事件">${isExpanded ? '▴' : '✎'}</button>
+              <button type="button" class="icon-btn danger evt-delete" title="刪除此事件" aria-label="刪除 ${escapeHtml(evt.name)}">✕</button>
             </div>
           </div>
-          <div class="event-right">
-            <span class="event-amt mono ${evt.type}">${sign}${evt.amount}萬</span>
-            <button type="button" class="icon-btn evt-delete" title="刪除此事件" aria-label="刪除 ${escapeHtml(evt.name)}">✕</button>
+          <div class="event-inline-editor">
+            <div class="field">
+              <div class="field-row">
+                <label style="font-size:0.75rem;">金額即時微調（${isOneTime ? '單次' : '每年'}）</label>
+                <strong class="mono evt-inline-amt-label" style="font-size:0.78rem;color:${evt.type === 'income' ? 'var(--brand)' : 'var(--danger)'};">${sign}${evt.amount} 萬</strong>
+              </div>
+              <input type="range" class="evt-inline-slider" min="5" max="${sliderMax}" step="5" value="${evt.amount}" />
+            </div>
+            <div class="event-inline-grid">
+              <label>
+                金額（萬）
+                <input type="number" class="text-input mono evt-edit-amt" min="1" step="1" value="${evt.amount}" />
+              </label>
+              <label>
+                起始年齡
+                <input type="number" class="text-input mono evt-edit-start" min="18" max="105" value="${evt.startAge}" />
+              </label>
+              <label>
+                結束年齡
+                <input type="number" class="text-input mono evt-edit-end" min="18" max="105" value="${evt.endAge}" />
+              </label>
+            </div>
+            <label style="display:flex;align-items:center;gap:6px;font-size:0.74rem;color:var(--text-secondary);cursor:pointer;">
+              <input type="checkbox" class="evt-edit-infl" ${evt.inflationAdjusted !== false ? 'checked' : ''} style="accent-color:var(--brand);" />
+              隨通膨自動調整
+            </label>
           </div>
         </div>
       `;
@@ -450,22 +617,279 @@ function renderEventList() {
 
   list.querySelectorAll('.event-item').forEach((row) => {
     const eid = row.dataset.eid;
+    const target = life.config.events.find((x) => x.id === eid);
+    if (!target) return;
+
+    const slider = row.querySelector('.evt-inline-slider');
+    if (slider) updateRangeFill(slider);
+
     row.querySelector('.evt-toggle')?.addEventListener('change', (e) => {
-      const target = life.config.events.find((x) => x.id === eid);
-      if (target) {
-        target.enabled = e.target.checked;
-        life.updatedAt = new Date().toISOString();
-        saveAllToStorage();
-        renderEventList();
-        scheduleRender();
-      }
-    });
-    row.querySelector('.evt-delete')?.addEventListener('click', () => {
-      life.config.events = life.config.events.filter((x) => x.id !== eid);
+      target.enabled = e.target.checked;
       life.updatedAt = new Date().toISOString();
+      state.isSliderDragging = false;
       saveAllToStorage();
       renderEventList();
       scheduleRender();
+    });
+
+    row.querySelectorAll('.evt-expand-trigger').forEach((el) => {
+      el.addEventListener('click', () => {
+        state.expandedEventId = state.expandedEventId === eid ? null : eid;
+        renderEventList();
+      });
+    });
+
+    slider?.addEventListener('input', (e) => {
+      const v = Math.max(1, Number(e.target.value) || 1);
+      target.amount = v;
+      updateRangeFill(slider);
+      const amtInput = row.querySelector('.evt-edit-amt');
+      if (amtInput) amtInput.value = String(v);
+      const sign = target.type === 'income' ? '+' : '-';
+      const headerAmt = row.querySelector('.event-amt');
+      if (headerAmt) headerAmt.textContent = `${sign}${v}萬`;
+      const inlineLbl = row.querySelector('.evt-inline-amt-label');
+      if (inlineLbl) inlineLbl.textContent = `${sign}${v} 萬`;
+      state.isSliderDragging = true;
+      life.updatedAt = new Date().toISOString();
+      saveAllToStorage();
+      scheduleRender();
+    });
+
+    row.querySelector('.evt-edit-amt')?.addEventListener('change', (e) => {
+      const v = Math.max(1, Number(e.target.value) || 1);
+      target.amount = v;
+      life.updatedAt = new Date().toISOString();
+      state.isSliderDragging = false;
+      saveAllToStorage();
+      renderEventList();
+      scheduleRender();
+    });
+
+    row.querySelector('.evt-edit-start')?.addEventListener('change', (e) => {
+      const s = Math.max(18, Math.min(105, Math.round(Number(e.target.value) || target.startAge)));
+      target.startAge = s;
+      if (target.endAge < s) target.endAge = s;
+      life.updatedAt = new Date().toISOString();
+      state.isSliderDragging = false;
+      saveAllToStorage();
+      renderEventList();
+      scheduleRender();
+    });
+
+    row.querySelector('.evt-edit-end')?.addEventListener('change', (e) => {
+      const en = Math.max(target.startAge, Math.min(105, Math.round(Number(e.target.value) || target.startAge)));
+      target.endAge = en;
+      life.updatedAt = new Date().toISOString();
+      state.isSliderDragging = false;
+      saveAllToStorage();
+      renderEventList();
+      scheduleRender();
+    });
+
+    row.querySelector('.evt-edit-infl')?.addEventListener('change', (e) => {
+      target.inflationAdjusted = e.target.checked;
+      life.updatedAt = new Date().toISOString();
+      state.isSliderDragging = false;
+      saveAllToStorage();
+      renderEventList();
+      scheduleRender();
+    });
+
+    row.querySelector('.evt-delete')?.addEventListener('click', () => {
+      const backup = clone(life.config.events);
+      const deletedName = target.name;
+      life.config.events = life.config.events.filter((x) => x.id !== eid);
+      if (state.expandedEventId === eid) state.expandedEventId = null;
+      life.updatedAt = new Date().toISOString();
+      state.isSliderDragging = false;
+      saveAllToStorage(`已刪除「${deletedName}」`);
+      showToast(`已刪除事件「${deletedName}」`, {
+        undoAction: () => {
+          life.config.events = backup;
+          saveAllToStorage(`已復原「${deletedName}」`);
+          renderEventList();
+          scheduleRender();
+        },
+      });
+      renderEventList();
+      scheduleRender();
+    });
+  });
+}
+
+/* ==========================================================================
+   Interactive Life Time-Machine Scrubber & Auto-Player
+   ========================================================================== */
+
+function stopTimeMachine() {
+  if (state.tmTimer !== null) {
+    clearInterval(state.tmTimer);
+    state.tmTimer = null;
+  }
+  state.tmPlaying = false;
+  const icon = document.getElementById('tm-play-icon');
+  const label = document.getElementById('tm-play-label');
+  if (icon) icon.textContent = '▶';
+  if (label) label.textContent = '播放我的人生';
+}
+
+function startTimeMachine() {
+  const sim = state.lastSim;
+  if (!sim) return;
+  const eff = sim.config;
+  if (state.scrubAge === null || state.scrubAge >= eff.lifeExpectancy) {
+    state.scrubAge = eff.currentAge;
+  }
+  state.tmPlaying = true;
+  const icon = document.getElementById('tm-play-icon');
+  const label = document.getElementById('tm-play-label');
+  if (icon) icon.textContent = '⏸';
+  if (label) label.textContent = '暫停推演';
+
+  const intervalMs = state.tmSpeed === 2 ? 120 : 240;
+  if (state.tmTimer !== null) clearInterval(state.tmTimer);
+  state.tmTimer = setInterval(() => {
+    const curSim = state.lastSim;
+    if (!curSim) {
+      stopTimeMachine();
+      return;
+    }
+    const nextAge = (state.scrubAge ?? curSim.config.currentAge) + 1;
+    if (nextAge > curSim.config.lifeExpectancy) {
+      stopTimeMachine();
+      return;
+    }
+    setScrubAge(nextAge);
+  }, intervalMs);
+}
+
+function toggleTimeMachine() {
+  if (state.tmPlaying) stopTimeMachine();
+  else startTimeMachine();
+}
+
+function setScrubAge(age) {
+  const sim = state.lastSim;
+  if (!sim) return;
+  const eff = sim.config;
+  const clamped = Math.max(eff.currentAge, Math.min(eff.lifeExpectancy, Math.round(age)));
+  state.scrubAge = clamped;
+
+  const slider = document.getElementById('rng-tm-age');
+  if (slider) {
+    slider.min = String(eff.currentAge);
+    slider.max = String(eff.lifeExpectancy);
+    slider.value = String(clamped);
+    updateRangeFill(slider);
+  }
+
+  updateTimeMachineReadout(sim, clamped);
+  updateWealthCursor(document.getElementById('wealth-chart-container'), clamped);
+}
+
+function updateTimeMachineReadout(sim, age) {
+  const eff = sim.config;
+  const idx = Math.max(0, Math.min(sim.deterministic.length - 1, age - eff.currentAge));
+  const row = sim.deterministic[idx];
+  const pt = sim.percentiles[idx];
+  const isReal = state.mode === 'real';
+
+  const ageReadout = document.getElementById('tm-age-readout');
+  if (ageReadout) ageReadout.textContent = `${row.age} 歲`;
+
+  const stageBadge = document.getElementById('tm-stage-badge');
+  if (stageBadge) {
+    if (row.age === eff.retireAge) {
+      stageBadge.textContent = '退休起點';
+      stageBadge.className = 'status-badge warning';
+    } else if (row.endAssetsNominal <= 0) {
+      stageBadge.textContent = '資金已耗盡';
+      stageBadge.className = 'status-badge error';
+    } else if (row.isRetired) {
+      stageBadge.textContent = '退休提領期';
+      stageBadge.className = 'status-badge warning';
+    } else {
+      stageBadge.textContent = '工作累積期';
+      stageBadge.className = 'status-badge success';
+    }
+  }
+
+  const p50 = isReal ? pt.real.p50 : pt.nominal.p50;
+  const inflow = isReal ? row.totalInflowReal : row.totalInflow;
+  const outflow = isReal ? row.totalOutflowReal : row.totalOutflow;
+  const net = isReal ? row.netCashflowReal : row.netCashflow;
+
+  const elWealth = document.getElementById('tm-stat-wealth');
+  const elIn = document.getElementById('tm-stat-inflow');
+  const elOut = document.getElementById('tm-stat-outflow');
+  const elNet = document.getElementById('tm-stat-net');
+
+  if (elWealth) elWealth.textContent = formatWan(p50);
+  if (elIn) elIn.textContent = formatWan(inflow);
+  if (elOut) elOut.textContent = formatWan(outflow);
+  if (elNet) {
+    elNet.textContent = formatWan(net, { showSign: true });
+    elNet.style.color = net >= 0 ? 'var(--brand)' : 'var(--danger)';
+  }
+
+  // Highlight matching milestone chip
+  document.querySelectorAll('#tm-milestones-strip .tm-chip').forEach((chip) => {
+    const cAge = Number(chip.dataset.jumpAge);
+    chip.classList.toggle('current', Math.abs(cAge - row.age) <= 0);
+  });
+}
+
+function renderTimeMachineMilestones(sim) {
+  const strip = document.getElementById('tm-milestones-strip');
+  if (!strip) return;
+  const eff = sim.config;
+  const chips = [];
+
+  chips.push({ age: eff.currentAge, label: `${eff.currentAge}歲 起點` });
+  for (const evt of eff.events) {
+    if (!evt.enabled) continue;
+    const a = Math.round(evt.startAge);
+    if (a >= eff.currentAge && a <= eff.lifeExpectancy) {
+      const shortName = evt.name.length > 9 ? `${evt.name.slice(0, 9)}…` : evt.name;
+      chips.push({ age: a, label: `${a}歲 ${shortName}` });
+    }
+  }
+  chips.push({ age: eff.retireAge, label: `${eff.retireAge}歲 退休` });
+  if (eff.laborInsuranceMonthly > 0 && eff.laborInsuranceAge >= eff.currentAge && eff.laborInsuranceAge <= eff.lifeExpectancy) {
+    chips.push({ age: eff.laborInsuranceAge, label: `${eff.laborInsuranceAge}歲 勞保` });
+  }
+  if (sim.summary.depletionAge !== null) {
+    chips.push({ age: sim.summary.depletionAge, label: `${sim.summary.depletionAge}歲 耗盡` });
+  } else {
+    chips.push({ age: eff.lifeExpectancy, label: `${eff.lifeExpectancy}歲 終老` });
+  }
+
+  // Sort by age and deduplicate same age+label
+  chips.sort((a, b) => a.age - b.age);
+  const seen = new Set();
+  const uniqueChips = chips.filter((c) => {
+    const key = `${c.age}-${c.label}`;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+
+  strip.innerHTML =
+    '<span class="field-hint" style="margin:0 4px 0 0;">快速跳轉：</span>' +
+    uniqueChips
+      .map(
+        (c) =>
+          `<button type="button" class="tm-chip ${state.scrubAge === c.age ? 'current' : ''}" data-jump-age="${
+            c.age
+          }">${escapeHtml(c.label)}</button>`
+      )
+      .join('');
+
+  strip.querySelectorAll('.tm-chip').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      stopTimeMachine();
+      setScrubAge(Number(btn.dataset.jumpAge));
     });
   });
 }
@@ -495,6 +919,39 @@ function setDeltaBadge(el, diff, formatter, higherIsBetter = true) {
   el.textContent = `對照 ${formatter(diff)}`;
 }
 
+function updateRadialGauge(successRate, healthLevel) {
+  const arc = document.getElementById('kpi-gauge-arc');
+  const pct = document.getElementById('kpi-gauge-pct');
+  const clamped = Math.max(0, Math.min(100, successRate));
+  if (arc) {
+    const offset = GAUGE_CIRCUMFERENCE * (1 - clamped / 100);
+    arc.style.strokeDasharray = `${GAUGE_CIRCUMFERENCE.toFixed(2)}`;
+    arc.style.strokeDashoffset = `${offset.toFixed(2)}`;
+    arc.setAttribute('class', `kpi-gauge-arc ${healthLevel}`);
+  }
+  if (pct) {
+    pct.textContent = `${Math.round(clamped)}%`;
+  }
+}
+
+function updateStressImpactBadges(activeConfig) {
+  const analysis = runSensitivityAnalysis(activeConfig);
+  const map = {
+    stressCrash: 'stress-impact-crash',
+    stressHighInflation: 'stress-impact-inflation',
+    stressLongevity: 'stress-impact-longevity',
+    stressPensionCut: 'stress-impact-pension',
+  };
+  for (const st of analysis.stressMatrix) {
+    const el = document.getElementById(map[st.key]);
+    if (!el) continue;
+    const diff = st.deltaSuccessRate;
+    el.textContent = `${diff >= 0 ? '+' : ''}${diff.toFixed(1)}%`;
+    el.className = `status-badge mono ${diff <= -10 ? 'error' : diff < -1 ? 'warning' : 'success'}`;
+  }
+  return analysis;
+}
+
 function renderAll() {
   const life = getActiveLife();
   if (!life) return;
@@ -507,9 +964,15 @@ function renderAll() {
   const s = sim.summary;
   const eff = sim.config;
   const isReal = state.mode === 'real';
+  const instant = state.isSliderDragging;
 
   const compareLife = getCompareLife();
   const compareSim = compareLife ? runSimulation(compareLife.config) : null;
+
+  // Keep scrubAge inside valid bounds
+  if (state.scrubAge === null || state.scrubAge < eff.currentAge || state.scrubAge > eff.lifeExpectancy) {
+    state.scrubAge = eff.retireAge;
+  }
 
   // Active stress banner
   const activeStress = [];
@@ -526,7 +989,7 @@ function renderAll() {
     }
   }
 
-  // Salary Forecast Card inside Left Panel
+  // Salary Forecast Card
   const sfCurrent = document.getElementById('sf-current-annual');
   const sfLastLbl = document.getElementById('sf-last-age-label');
   const sfLastVal = document.getElementById('sf-last-annual');
@@ -567,13 +1030,14 @@ function renderAll() {
     penBox.textContent = `${s.postRetireMonthlyPensionToday.toFixed(2)} 萬/月`;
   }
 
-  // KPI 1: Success Rate
+  // KPI 1: Success Rate + Animated Radial Gauge
+  updateRadialGauge(s.successRate, s.healthLevel);
   const kpiRate = document.getElementById('kpi-success-rate');
   const kpiGrade = document.getElementById('kpi-grade-badge');
   const kpiSuccessSub = document.getElementById('kpi-success-sub');
   if (kpiRate) {
-    kpiRate.textContent = `${s.successRate.toFixed(1)}%`;
     kpiRate.className = `kpi-value mono ${s.healthLevel}`;
+    animateKpiValue(kpiRate, 'successRate', s.successRate, (v) => `${v.toFixed(1)}%`, { instant });
   }
   if (kpiGrade) {
     kpiGrade.textContent = s.healthGrade;
@@ -592,7 +1056,9 @@ function renderAll() {
     ? '退休時資產（今日購買力）'
     : '退休時資產（未來名目）';
   document.getElementById('kpi-retire-age-tag').textContent = `${eff.retireAge} 歲`;
-  document.getElementById('kpi-retire-assets').textContent = formatWan(retireVal);
+  animateKpiValue(document.getElementById('kpi-retire-assets'), 'retireVal', retireVal, (v) => formatWan(v), {
+    instant,
+  });
   document.getElementById('kpi-retire-sub').textContent = `固定報酬試算：${formatWan(
     isReal ? s.retirementAssetsReal : s.retirementAssetsNominal
   )}`;
@@ -606,11 +1072,12 @@ function renderAll() {
   document.getElementById('kpi-life-age-tag').textContent = `${eff.lifeExpectancy} 歲`;
   const kpiFinalEl = document.getElementById('kpi-final-assets');
   if (finalVal <= 0 && s.depletionAge !== null) {
+    state.prevKpiValues.finalVal = 0;
     kpiFinalEl.textContent = `${s.depletionAge} 歲耗盡`;
     kpiFinalEl.className = 'kpi-value mono error';
   } else {
-    kpiFinalEl.textContent = formatWan(finalVal);
     kpiFinalEl.className = 'kpi-value mono';
+    animateKpiValue(kpiFinalEl, 'finalVal', finalVal, (v) => formatWan(v), { instant });
   }
   document.getElementById('kpi-final-sub').textContent = `悲觀 P10：${formatWan(finalP10)}・樂觀 P90：${formatWan(
     isReal ? s.finalP90Real : s.finalP90Nominal,
@@ -618,19 +1085,18 @@ function renderAll() {
   )}`;
 
   // KPI 4: Lifetime Projected Salary
+  const lifetimeSal = isReal ? s.lifetimeSalaryReal : s.lifetimeSalaryNominal;
   document.getElementById('kpi-salary-label').textContent = isReal
     ? '退休前總薪資（今日購買力）'
     : '退休前總薪資（未來名目）';
   document.getElementById('kpi-annual-comp-tag').textContent = `今年 ${s.currentAnnualCompensation.toFixed(0)} 萬`;
-  document.getElementById('kpi-lifetime-salary').textContent = formatWan(
-    isReal ? s.lifetimeSalaryReal : s.lifetimeSalaryNominal
-  );
+  animateKpiValue(document.getElementById('kpi-lifetime-salary'), 'lifetimeSal', lifetimeSal, (v) => formatWan(v), {
+    instant,
+  });
   document.getElementById('kpi-salary-sub').textContent =
-    s.yearsToRetire > 0
-      ? `未來 ${s.yearsToRetire} 年月薪＋分紅＋升職累計`
-      : '目前已達預計退休年齡';
+    s.yearsToRetire > 0 ? `未來 ${s.yearsToRetire} 年月薪＋分紅＋升職累計` : '目前已達預計退休年齡';
 
-  // Comparison deltas if comparing with another saved life
+  // Comparison deltas
   if (compareSim) {
     setDeltaBadge(
       document.getElementById('kpi-success-delta'),
@@ -674,30 +1140,46 @@ function renderAll() {
     1
   )} 萬 − 年金 ${s.postRetireMonthlyPensionToday.toFixed(1)} 萬）`;
 
-  // Compare legend item
   const compareLegend = document.getElementById('legend-compare-item');
   const compareLegendName = document.getElementById('legend-compare-name');
   if (compareLegend) compareLegend.hidden = !compareSim;
   if (compareLegendName && compareLife) compareLegendName.textContent = `${compareLife.name} (P50)`;
 
-  renderActiveViz(sim, compareSim, compareLife?.name || '對照方案');
+  // Update stress badges when not actively mid-drag for peak responsiveness
+  let cachedAnalysis = null;
+  if (!state.isSliderDragging) {
+    cachedAnalysis = updateStressImpactBadges(life.config);
+  }
+
+  renderActiveViz(sim, compareSim, compareLife?.name || '對照方案', cachedAnalysis);
+  state.shouldAnimateChart = false;
+  state.isSliderDragging = false;
 }
 
-function renderActiveViz(sim, compareSim, compareLabel) {
+function renderActiveViz(sim, compareSim, compareLabel, cachedAnalysis = null) {
   if (state.activeVTab === 'wealth') {
     renderWealthChart(document.getElementById('wealth-chart-container'), sim, {
       mode: state.mode,
       pinnedSim: compareSim,
       pinnedLabel: compareLabel,
       showP90: state.showP90,
+      selectedAge: state.scrubAge,
+      animate: state.shouldAnimateChart,
+      onSelectAge: (age) => {
+        stopTimeMachine();
+        setScrubAge(age);
+      },
     });
+    renderTimeMachineMilestones(sim);
+    setScrubAge(state.scrubAge);
   } else if (state.activeVTab === 'cashflow') {
     renderCashflowChart(document.getElementById('cashflow-chart-container'), sim, {
       mode: state.mode,
+      animate: state.shouldAnimateChart,
     });
     renderSalaryMilestonesTable(sim);
   } else if (state.activeVTab === 'insights') {
-    renderInsightsPane();
+    renderInsightsPane(cachedAnalysis);
   } else if (state.activeVTab === 'ledger') {
     renderLedgerTable(sim);
   }
@@ -740,20 +1222,21 @@ function renderSalaryMilestonesTable(sim) {
     `;
 }
 
-function renderInsightsPane() {
+function renderInsightsPane(cachedAnalysis = null) {
   const activeLife = getActiveLife();
   if (!activeLife) return;
 
-  // 1. Parallel Lives Comparison Table
+  // 1. Parallel Lives Comparison Table with Animated Visual Progress Bars
   const cmpBody = document.getElementById('lives-compare-body');
   if (cmpBody) {
     cmpBody.innerHTML = state.lives
       .map((lf) => {
-        const lSim = state.lastSimMap.get(lf.id) || runSimulation({ ...lf.config, monteCarloRuns: 220 });
+        const lSim = state.lastSimMap.get(lf.id) || runSimulation({ ...lf.config, monteCarloRuns: 200 });
         const ls = lSim.summary;
         const isCurrent = lf.id === state.activeLifeId;
         const isCompared = lf.id === state.compareLifeId;
         const lvl = ls.successRate >= 85 ? 'success' : ls.successRate >= 65 ? 'warning' : 'error';
+        const barColor = lvl === 'success' ? 'var(--brand)' : lvl === 'warning' ? 'var(--warning)' : 'var(--danger)';
 
         return `
           <tr class="${isCurrent ? 'retire-row' : ''}">
@@ -762,7 +1245,12 @@ function renderInsightsPane() {
               ${isCurrent ? '<span class="status-badge success" style="margin-left:6px;">目前</span>' : ''}
             </td>
             <td class="num mono">${lf.config.currentAge}→${lf.config.retireAge}／${lf.config.lifeExpectancy}歲</td>
-            <td class="num"><span class="status-badge ${lvl} mono">${ls.successRate.toFixed(1)}%</span></td>
+            <td class="num">
+              <div class="inline-bar-cell">
+                <div class="inline-bar-track"><div class="inline-bar-fill" style="width:${Math.max(3, ls.successRate).toFixed(1)}%;background:${barColor};"></div></div>
+                <span class="status-badge ${lvl} mono">${ls.successRate.toFixed(1)}%</span>
+              </div>
+            </td>
             <td class="num mono">${formatWan(ls.retirementP50Real)}</td>
             <td class="num mono">${ls.finalP50Real <= 0 && ls.depletionAge ? `${ls.depletionAge}歲耗盡` : formatWan(ls.finalP50Real)}</td>
             <td class="num mono">${formatWan(ls.lifetimeSalaryReal)}</td>
@@ -783,7 +1271,9 @@ function renderInsightsPane() {
 
     cmpBody.querySelectorAll('[data-switch-life]').forEach((btn) => {
       btn.addEventListener('click', () => {
+        stopTimeMachine();
         state.activeLifeId = btn.dataset.switchLife;
+        state.shouldAnimateChart = true;
         if (state.compareLifeId === state.activeLifeId) state.compareLifeId = '';
         saveAllToStorage();
         syncInputsFromState(true);
@@ -801,8 +1291,8 @@ function renderInsightsPane() {
     });
   }
 
-  // 2. Sensitivity Levers
-  const analysis = runSensitivityAnalysis(activeLife.config);
+  // 2. Sensitivity Levers with Visual Progress Bars & Undo Toast
+  const analysis = cachedAnalysis || runSensitivityAnalysis(activeLife.config);
   const grid = document.getElementById('levers-grid');
   if (grid) {
     grid.innerHTML = analysis.levers
@@ -817,6 +1307,9 @@ function renderInsightsPane() {
                 <div class="lever-detail">${escapeHtml(lv.detail)}</div>
               </div>
               <button type="button" class="btn btn-sm" data-apply-lever="${escapeHtml(lv.id)}">套用並儲存</button>
+            </div>
+            <div class="lever-bar-track">
+              <div class="lever-bar-fill" style="width:${Math.max(4, lv.newSuccessRate).toFixed(1)}%;"></div>
             </div>
             <div class="lever-metrics">
               <span>成功率： <strong class="mono">${lv.newSuccessRate.toFixed(1)}%</strong>
@@ -833,9 +1326,20 @@ function renderInsightsPane() {
       btn.addEventListener('click', () => {
         const lv = analysis.levers.find((x) => x.id === btn.dataset.applyLever);
         if (!lv) return;
+        const prevCfg = clone(activeLife.config);
         Object.assign(activeLife.config, lv.patch);
         activeLife.updatedAt = new Date().toISOString();
-        saveAllToStorage(`已套用「${lv.title}」並儲存`);
+        state.shouldAnimateChart = true;
+        saveAllToStorage(`已套用「${lv.title}」`);
+        showToast(`已套用「${lv.title}」`, {
+          undoAction: () => {
+            activeLife.config = prevCfg;
+            state.shouldAnimateChart = true;
+            saveAllToStorage('已復原改善調整');
+            syncInputsFromState(true);
+            scheduleRender();
+          },
+        });
         syncInputsFromState(true);
         scheduleRender();
       });
@@ -922,7 +1426,7 @@ function openNewLifeModal() {
   const nameInput = document.getElementById('new-life-name');
   if (nameInput) nameInput.value = '';
   modal?.classList.add('open');
-  nameInput?.focus();
+  setTimeout(() => nameInput?.focus(), 60);
 }
 
 function closeNewLifeModal() {
@@ -930,7 +1434,7 @@ function closeNewLifeModal() {
 }
 
 function bindEvents() {
-  // Parameter inputs (sliders commit immediately; number boxes stay smooth while typing and commit on change/blur)
+  // Parameter inputs
   document.querySelectorAll('[data-key]').forEach((el) => {
     const key = el.dataset.key;
     const isPct = el.dataset.percent === 'true';
@@ -939,11 +1443,17 @@ function bindEvents() {
 
     if (isBool) {
       el.addEventListener('change', (e) => {
+        state.shouldAnimateChart = false;
         updateConfigField(key, e.target.checked, { isBoolean: true, commit: true });
       });
     } else if (isRange) {
       el.addEventListener('input', (e) => {
-        updateConfigField(key, e.target.value, { isPercent: isPct, commit: true });
+        updateRangeFill(el);
+        updateConfigField(key, e.target.value, { isPercent: isPct, commit: true, fromSlider: true });
+      });
+      el.addEventListener('change', () => {
+        state.isSliderDragging = false;
+        scheduleRender();
       });
     } else {
       el.addEventListener('input', (e) => {
@@ -958,6 +1468,36 @@ function bindEvents() {
     }
   });
 
+  // Time-Machine Play / Pause, Speed & Scrubber
+  document.getElementById('btn-tm-play')?.addEventListener('click', toggleTimeMachine);
+  document.getElementById('btn-tm-speed')?.addEventListener('click', (e) => {
+    state.tmSpeed = state.tmSpeed === 1 ? 2 : 1;
+    e.currentTarget.textContent = `${state.tmSpeed}x`;
+    if (state.tmPlaying) {
+      startTimeMachine();
+    }
+  });
+  document.getElementById('rng-tm-age')?.addEventListener('input', (e) => {
+    stopTimeMachine();
+    setScrubAge(Number(e.target.value));
+  });
+
+  // Keyboard shortcuts: Space to Play/Pause Time-Machine, Esc to close modal
+  window.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') {
+      closeNewLifeModal();
+      return;
+    }
+    if (
+      e.code === 'Space' &&
+      state.activeVTab === 'wealth' &&
+      !['INPUT', 'TEXTAREA', 'SELECT', 'BUTTON'].includes(document.activeElement?.tagName || '')
+    ) {
+      e.preventDefault();
+      toggleTimeMachine();
+    }
+  });
+
   // Bonus quick month chips
   document.querySelectorAll('[data-bonus-months]').forEach((btn) => {
     btn.addEventListener('click', () => {
@@ -966,10 +1506,11 @@ function bindEvents() {
       const months = Number(btn.dataset.bonusMonths) || 0;
       const bonus = Math.round((Number(life.config.monthlyIncome) || 0) * months * 10) / 10;
       updateConfigField('annualBonus', bonus, { commit: true });
+      showToast(`已設定年終分紅為 ${months} 個月（${bonus} 萬/年）`);
     });
   });
 
-  // Active life rename input
+  // Active life rename
   document.getElementById('active-life-name-input')?.addEventListener('input', (e) => {
     const life = getActiveLife();
     if (!life) return;
@@ -982,21 +1523,24 @@ function bindEvents() {
     }
   });
 
-  // Explicit Save Now button
+  // Explicit Save Now
   document.getElementById('btn-save-now')?.addEventListener('click', () => {
     const life = getActiveLife();
     if (!life) return;
     state.baseProfile = extractBaseProfile(life.config);
     life.updatedAt = new Date().toISOString();
     saveAllToStorage(`已儲存「${life.name}」${formatTimeNow()}`);
+    showToast(`已儲存「${life.name}」目前所有設定`);
     syncInputsFromState(true);
     scheduleRender();
   });
 
-  // Sync Base Profile to ALL saved lives
+  // Sync Base Profile to ALL lives (with Undo!)
   document.getElementById('btn-sync-base-all')?.addEventListener('click', () => {
     const active = getActiveLife();
     if (!active) return;
+    const prevLives = clone(state.lives);
+    const prevBase = clone(state.baseProfile);
     state.baseProfile = extractBaseProfile(active.config);
     for (const lf of state.lives) {
       for (const k of BASE_PROFILE_KEYS) {
@@ -1004,7 +1548,16 @@ function bindEvents() {
       }
       lf.updatedAt = new Date().toISOString();
     }
-    saveAllToStorage(`已將基本資料同步至全部 ${state.lives.length} 個人生 ✓`);
+    saveAllToStorage(`已同步基本資料至全部 ${state.lives.length} 個人生 ✓`);
+    showToast(`已將基本資料同步至全部 ${state.lives.length} 個人生`, {
+      undoAction: () => {
+        state.lives = prevLives;
+        state.baseProfile = prevBase;
+        saveAllToStorage('已復原基本資料同步');
+        syncInputsFromState(true);
+        scheduleRender();
+      },
+    });
     syncInputsFromState(true);
     scheduleRender();
   });
@@ -1023,21 +1576,36 @@ function bindEvents() {
     };
     state.lives.push(copy);
     state.activeLifeId = copy.id;
+    state.shouldAnimateChart = true;
     saveAllToStorage(`已複製建立「${copy.name}」`);
+    showToast(`已複製另存「${copy.name}」`);
     syncInputsFromState(true);
     scheduleRender();
   });
 
-  // Delete active life
+  // Delete active life (with Undo!)
   document.getElementById('btn-delete-life')?.addEventListener('click', () => {
     if (state.lives.length <= 1) return;
     const active = getActiveLife();
     if (!active) return;
+    const prevLives = clone(state.lives);
+    const prevActive = state.activeLifeId;
     const deletedName = active.name;
     state.lives = state.lives.filter((l) => l.id !== active.id);
     if (state.compareLifeId === active.id) state.compareLifeId = '';
     state.activeLifeId = state.lives[0].id;
+    state.shouldAnimateChart = true;
     saveAllToStorage(`已刪除「${deletedName}」`);
+    showToast(`已刪除人生「${deletedName}」`, {
+      undoAction: () => {
+        state.lives = prevLives;
+        state.activeLifeId = prevActive;
+        state.shouldAnimateChart = true;
+        saveAllToStorage(`已復原「${deletedName}」`);
+        syncInputsFromState(true);
+        scheduleRender();
+      },
+    });
     syncInputsFromState(true);
     scheduleRender();
   });
@@ -1073,8 +1641,10 @@ function bindEvents() {
 
     state.lives.push(newLife);
     state.activeLifeId = newLife.id;
+    state.shouldAnimateChart = true;
     closeNewLifeModal();
     saveAllToStorage(`已建立並儲存「${newLife.name}」`);
+    showToast(`已建立平行人生「${newLife.name}」`);
     syncInputsFromState(true);
     scheduleRender();
   });
@@ -1086,7 +1656,7 @@ function bindEvents() {
     scheduleRender();
   });
 
-  // Left control tabs
+  // Left control tabs with sliding ink bar
   document.querySelectorAll('.control-tab').forEach((tab) => {
     tab.addEventListener('click', () => {
       const target = tab.dataset.ctab;
@@ -1098,14 +1668,17 @@ function bindEvents() {
       document.querySelectorAll('.control-pane').forEach((pane) => {
         pane.classList.toggle('active', pane.id === `cpane-${target}`);
       });
+      positionTabIndicators();
     });
   });
 
-  // Right visualization tabs
+  // Right visualization tabs with sliding pill indicator
   document.querySelectorAll('.viz-tab').forEach((tab) => {
     tab.addEventListener('click', () => {
       const target = tab.dataset.vtab;
+      if (state.activeVTab !== target) stopTimeMachine();
       state.activeVTab = target;
+      state.shouldAnimateChart = true;
       document.querySelectorAll('.viz-tab').forEach((t) => {
         const active = t === tab;
         t.classList.toggle('active', active);
@@ -1114,15 +1687,17 @@ function bindEvents() {
       document.querySelectorAll('.viz-pane').forEach((pane) => {
         pane.classList.toggle('active', pane.id === `vpane-${target}`);
       });
+      positionTabIndicators();
       if (state.lastSim) {
         const cmpLife = getCompareLife();
         const cmpSim = cmpLife ? runSimulation(cmpLife.config) : null;
         renderActiveViz(state.lastSim, cmpSim, cmpLife?.name || '對照方案');
+        state.shouldAnimateChart = false;
       }
     });
   });
 
-  // Real vs Nominal mode toggle
+  // Mode toggle
   document.getElementById('btn-mode-real')?.addEventListener('click', () => {
     state.mode = 'real';
     saveAllToStorage();
@@ -1151,16 +1726,33 @@ function bindEvents() {
     const active = getActiveLife();
     if (!active) return;
     active.config.seed = ((active.config.seed || 42) + 137) % 100000;
+    state.shouldAnimateChart = true;
+    showToast('已重新抽樣 500 組市場隨機路徑');
     scheduleRender();
   });
 
-  // Reset all templates
+  // Reset all templates (with Undo!)
   document.getElementById('btn-reset-default')?.addEventListener('click', () => {
+    const prevLives = clone(state.lives);
+    const prevBase = clone(state.baseProfile);
+    const prevActive = state.activeLifeId;
     state.baseProfile = extractBaseProfile(DEFAULT_CONFIG);
     state.lives = createInitialLives(state.baseProfile);
     state.activeLifeId = state.lives[0].id;
     state.compareLifeId = '';
+    state.shouldAnimateChart = true;
     saveAllToStorage('已重設為預設平行人生範本');
+    showToast('已重設為預設範本', {
+      undoAction: () => {
+        state.lives = prevLives;
+        state.baseProfile = prevBase;
+        state.activeLifeId = prevActive;
+        state.shouldAnimateChart = true;
+        saveAllToStorage('已復原重設前的全部人生');
+        syncInputsFromState(true);
+        scheduleRender();
+      },
+    });
     syncInputsFromState(true);
     scheduleRender();
   });
@@ -1174,6 +1766,7 @@ function bindEvents() {
     active.config.stressLongevity = false;
     active.config.stressPensionCut = false;
     saveAllToStorage();
+    showToast('已關閉所有壓力測試情境');
     syncInputsFromState(true);
     scheduleRender();
   });
@@ -1191,7 +1784,7 @@ function bindEvents() {
     const inflationAdjusted = document.getElementById('evt-infl').checked;
 
     if (!name) return;
-    active.config.events.push({
+    const evt = {
       id: `evt-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
       name,
       category: 'other',
@@ -1201,10 +1794,12 @@ function bindEvents() {
       endAge,
       inflationAdjusted,
       enabled: true,
-    });
+    };
+    active.config.events.push(evt);
     active.updatedAt = new Date().toISOString();
     document.getElementById('evt-name').value = '';
     saveAllToStorage(`已新增事件「${name}」`);
+    showToast(`已新增人生事件「${name}」`);
     renderEventList();
     scheduleRender();
   });
@@ -1225,9 +1820,10 @@ function bindEvents() {
     const csv = exportLedgerCsv(state.lastSim, state.mode);
     const safeName = (active?.name || 'retirement-plan').replace(/[\\/:*?"<>|]/g, '_');
     downloadFile(csv, `${safeName}-${state.mode}.csv`, 'text/csv;charset=utf-8;');
+    showToast('已下載逐年明細 CSV 檔案');
   });
 
-  // JSON Backup Export (saves ALL parallel lives + baseProfile)
+  // JSON Backup Export
   document.getElementById('btn-export-json')?.addEventListener('click', () => {
     const payload = {
       version: 2,
@@ -1239,9 +1835,10 @@ function bindEvents() {
       mode: state.mode,
     };
     downloadFile(JSON.stringify(payload, null, 2), 'retirement-lives-backup.json', 'application/json');
+    showToast('已匯出全部平行人生備份檔');
   });
 
-  // JSON Restore Import (supports both v2 multi-life and v1 single-config)
+  // JSON Restore Import
   document.getElementById('input-import-json')?.addEventListener('change', (e) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -1265,7 +1862,9 @@ function bindEvents() {
           state.compareLifeId = state.lives.some((l) => l.id === parsed.compareLifeId)
             ? parsed.compareLifeId
             : '';
-          saveAllToStorage(`已還原 ${state.lives.length} 個平行人生方案`);
+          state.shouldAnimateChart = true;
+          saveAllToStorage(`已還原 ${state.lives.length} 個平行人生`);
+          showToast(`已成功還原 ${state.lives.length} 個平行人生方案`);
           syncInputsFromState(true);
           scheduleRender();
         } else if (parsed && typeof parsed === 'object' && ('currentAge' in parsed || 'retireAge' in parsed)) {
@@ -1279,14 +1878,16 @@ function bindEvents() {
           };
           state.lives.push(imported);
           state.activeLifeId = imported.id;
-          saveAllToStorage('已匯入舊版單一設定為新人生方案');
+          state.shouldAnimateChart = true;
+          saveAllToStorage('已匯入舊版單一設定');
+          showToast('已匯入設定為新人生方案');
           syncInputsFromState(true);
           scheduleRender();
         } else {
-          alert('無法辨識此 JSON 檔案格式。');
+          showToast('無法辨識此 JSON 檔案格式');
         }
       } catch {
-        alert('無法解析此 JSON 備份檔，請確認檔案格式。');
+        showToast('無法解析此 JSON 備份檔');
       }
       e.target.value = '';
     };
@@ -1297,6 +1898,11 @@ function bindEvents() {
   document.getElementById('btn-theme-toggle')?.addEventListener('click', () => {
     const cur = document.documentElement.getAttribute('data-theme') || 'light';
     applyTheme(cur === 'dark' ? 'light' : 'dark');
+  });
+
+  // Reposition sliding tab indicators on viewport resize
+  window.addEventListener('resize', () => {
+    requestAnimationFrame(positionTabIndicators);
   });
 }
 
@@ -1319,3 +1925,4 @@ renderEventTemplates();
 bindEvents();
 syncInputsFromState(true);
 renderAll();
+requestAnimationFrame(positionTabIndicators);

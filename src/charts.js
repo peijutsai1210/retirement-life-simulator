@@ -34,6 +34,8 @@ function escapeHtml(str) {
 
 /**
  * Render the interactive Monte Carlo Wealth Fan Chart inside `container`.
+ * Supports smooth entrance draw animations, live comparison overlay, click-to-seek age,
+ * and 60fps time-cursor scrubbing via `updateWealthCursor`.
  */
 export function renderWealthChart(container, sim, options = {}) {
   const {
@@ -41,6 +43,9 @@ export function renderWealthChart(container, sim, options = {}) {
     pinnedSim = null,
     pinnedLabel = '對照方案',
     showP90 = true,
+    selectedAge = null,
+    animate = false,
+    onSelectAge = null,
   } = options;
 
   const isReal = mode === 'real';
@@ -54,15 +59,14 @@ export function renderWealthChart(container, sim, options = {}) {
   }
 
   const width = 820;
-  const height = 370;
-  const pad = { top: 28, right: 24, bottom: 44, left: 74 };
+  const height = 376;
+  const pad = { top: 30, right: 24, bottom: 44, left: 74 };
   const plotW = width - pad.left - pad.right;
   const plotH = height - pad.top - pad.bottom;
 
   const getPct = (pt, key) => (isReal ? pt.real[key] : pt.nominal[key]);
   const getDet = (row) => Math.max(0, isReal ? row.endAssetsReal : row.endAssetsNominal);
 
-  // Determine Y max based on P90 (or P75 if P90 toggled off) and deterministic / pinned
   let rawMax = 0;
   for (let i = 0; i < n; i++) {
     rawMax = Math.max(
@@ -82,8 +86,7 @@ export function renderWealthChart(container, sim, options = {}) {
     }
   }
 
-  // Cap extreme P90 outlier only softly so the main P50 curve remains legible
-  const { top: yMax, ticks: yTicks } = computeNiceScale(rawMax * 1.06, 5);
+  const { top: yMax, ticks: yTicks } = computeNiceScale(rawMax * 1.07, 5);
 
   const xOf = (idx) => pad.left + (idx / (n - 1)) * plotW;
   const yOf = (val) => pad.top + plotH - (Math.max(0, Math.min(yMax, val)) / yMax) * plotH;
@@ -108,11 +111,9 @@ export function renderWealthChart(container, sim, options = {}) {
   const p90Vals = pct.map((pt) => getPct(pt, 'p90'));
   const detVals = det.map((r) => getDet(r));
 
-  // Retirement vertical line
   const retireIdx = Math.max(0, Math.min(n - 1, eff.retireAge - eff.currentAge));
   const retireX = xOf(retireIdx);
 
-  // X ticks (every 5 or 10 years depending on span)
   const ageSpan = eff.lifeExpectancy - eff.currentAge;
   const xStep = ageSpan <= 30 ? 5 : ageSpan <= 55 ? 5 : 10;
   const xTicks = [];
@@ -125,7 +126,7 @@ export function renderWealthChart(container, sim, options = {}) {
     }
   }
 
-  // Event start markers along bottom of plot
+  // Event markers along the timeline
   const eventPins = [];
   for (const evt of eff.events) {
     if (!evt.enabled) continue;
@@ -134,6 +135,7 @@ export function renderWealthChart(container, sim, options = {}) {
       eventPins.push({
         idx,
         x: xOf(idx),
+        y: yOf(p50Vals[idx]),
         age: Math.round(evt.startAge),
         type: evt.type,
         name: evt.name,
@@ -141,7 +143,6 @@ export function renderWealthChart(container, sim, options = {}) {
     }
   }
 
-  // Optional pinned comparison path (matched by age)
   let pinnedPathHtml = '';
   if (pinnedSim) {
     const pts = [];
@@ -152,11 +153,10 @@ export function renderWealthChart(container, sim, options = {}) {
       }
     }
     if (pts.length >= 2) {
-      pinnedPathHtml = `<path d="${pts.join(' ')}" fill="none" stroke="var(--chart-compare)" stroke-width="2.2" stroke-dasharray="6 4" stroke-linecap="round" />`;
+      pinnedPathHtml = `<path class="chart-compare-path" d="${pts.join(' ')}" fill="none" stroke="var(--chart-compare)" stroke-width="2.2" stroke-dasharray="6 4" stroke-linecap="round" />`;
     }
   }
 
-  // Optional 4% FI target reference line (only in Real mode if within chart bounds)
   let fiRefHtml = '';
   if (isReal && sim.summary.fiTargetGross > 0 && sim.summary.fiTargetGross <= yMax * 0.96) {
     const fy = yOf(sim.summary.fiTargetGross);
@@ -164,13 +164,12 @@ export function renderWealthChart(container, sim, options = {}) {
       <line x1="${pad.left}" y1="${fy.toFixed(1)}" x2="${width - pad.right}" y2="${fy.toFixed(1)}"
             stroke="var(--chart-fi)" stroke-width="1.2" stroke-dasharray="3 4" opacity="0.75" />
       <text x="${width - pad.right - 4}" y="${(fy - 5).toFixed(1)}" text-anchor="end"
-            fill="var(--chart-fi)" font-size="11.5" font-weight="600">
+            fill="var(--chart-fi)" font-size="12" font-weight="600">
         4% 門檻 ${formatWan(sim.summary.fiTargetGross, { compact: true })}
       </text>
     `;
   }
 
-  // Depletion marker if baseline depletes
   let depletionHtml = '';
   if (sim.summary.depletionAge !== null) {
     const depIdx = sim.summary.depletionAge - eff.currentAge;
@@ -190,17 +189,22 @@ export function renderWealthChart(container, sim, options = {}) {
     }
   }
 
+  const selIdx =
+    selectedAge !== null
+      ? Math.max(0, Math.min(n - 1, Math.round(selectedAge) - eff.currentAge))
+      : null;
+
   const svgHtml = `
-    <div class="chart-frame" data-chart="wealth">
+    <div class="chart-frame ${animate ? 'chart-animate' : ''}" data-chart="wealth">
       <svg viewBox="0 0 ${width} ${height}" class="chart-svg" role="img" aria-label="資產成長與蒙地卡羅模擬走勢圖">
         <defs>
           <linearGradient id="mcBandOuter" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stop-color="var(--chart-primary)" stop-opacity="0.16" />
-            <stop offset="100%" stop-color="var(--chart-primary)" stop-opacity="0.03" />
+            <stop offset="0%" stop-color="var(--chart-primary)" stop-opacity="0.18" />
+            <stop offset="100%" stop-color="var(--chart-primary)" stop-opacity="0.02" />
           </linearGradient>
           <linearGradient id="mcBandInner" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stop-color="var(--chart-primary)" stop-opacity="0.26" />
-            <stop offset="100%" stop-color="var(--chart-primary)" stop-opacity="0.07" />
+            <stop offset="0%" stop-color="var(--chart-primary)" stop-opacity="0.28" />
+            <stop offset="100%" stop-color="var(--chart-primary)" stop-opacity="0.06" />
           </linearGradient>
         </defs>
 
@@ -236,8 +240,10 @@ export function renderWealthChart(container, sim, options = {}) {
           .join('')}
 
         <!-- Monte Carlo Bands -->
-        ${showP90 ? `<path d="${buildAreaPath(p90Vals, p10Vals)}" fill="url(#mcBandOuter)" />` : ''}
-        <path d="${buildAreaPath(p75Vals, p25Vals)}" fill="url(#mcBandInner)" />
+        <g class="chart-bands">
+          ${showP90 ? `<path d="${buildAreaPath(p90Vals, p10Vals)}" fill="url(#mcBandOuter)" />` : ''}
+          <path d="${buildAreaPath(p75Vals, p25Vals)}" fill="url(#mcBandInner)" />
+        </g>
 
         <!-- Reference FI line -->
         ${fiRefHtml}
@@ -245,7 +251,7 @@ export function renderWealthChart(container, sim, options = {}) {
         <!-- Retirement age vertical marker -->
         <line x1="${retireX.toFixed(1)}" y1="${pad.top}" x2="${retireX.toFixed(1)}" y2="${pad.top + plotH}"
               stroke="var(--chart-retire-line)" stroke-width="1.5" stroke-dasharray="4 4" />
-        <g transform="translate(${Math.min(width - pad.right - 46, Math.max(pad.left + 46, retireX)).toFixed(1)}, ${pad.top - 8})">
+        <g transform="translate(${Math.min(width - pad.right - 46, Math.max(pad.left + 46, retireX)).toFixed(1)}, ${pad.top - 9})">
           <text x="0" y="0" text-anchor="middle" fill="var(--chart-retire-line)" font-size="12" font-weight="600">
             ${eff.retireAge}歲退休
           </text>
@@ -253,25 +259,39 @@ export function renderWealthChart(container, sim, options = {}) {
 
         <!-- Curves -->
         <path d="${buildLinePath(p10Vals)}" fill="none" stroke="var(--danger)" stroke-width="1.6" stroke-dasharray="4 3" opacity="0.85" />
-        <path d="${buildLinePath(detVals)}" fill="none" stroke="var(--chart-det)" stroke-width="1.6" stroke-dasharray="2 3" opacity="0.8" />
+        <path d="${buildLinePath(detVals)}" fill="none" stroke="var(--chart-det)" stroke-width="1.5" stroke-dasharray="2 3" opacity="0.78" />
         ${pinnedPathHtml}
-        <path d="${buildLinePath(p50Vals)}" fill="none" stroke="var(--chart-primary)" stroke-width="2.75" stroke-linecap="round" stroke-linejoin="round" />
+        <path class="chart-main-line" d="${buildLinePath(p50Vals)}" fill="none" stroke="var(--chart-primary)" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round" />
 
         <!-- Life Event Markers -->
-        ${eventPins
-          .map(
-            (p) => `
-              <g transform="translate(${p.x.toFixed(1)}, ${(pad.top + plotH - 5).toFixed(1)})">
-                <polygon points="0,-5 4.5,3 -4.5,3" fill="${p.type === 'income' ? 'var(--chart-primary)' : 'var(--warning)'}" opacity="0.9" />
-              </g>
-            `
-          )
-          .join('')}
+        <g class="chart-event-pins">
+          ${eventPins
+            .map(
+              (p) => `
+                <g class="event-pin" data-age="${p.age}" transform="translate(${p.x.toFixed(1)}, ${(pad.top + plotH - 6).toFixed(1)})">
+                  <title>${escapeHtml(p.name)}（${p.age}歲）</title>
+                  <polygon points="0,-5.5 5,3.5 -5,3.5" fill="${p.type === 'income' ? 'var(--chart-primary)' : 'var(--warning)'}" />
+                </g>
+              `
+            )
+            .join('')}
+        </g>
 
         <!-- Depletion Marker -->
         ${depletionHtml}
 
-        <!-- Interactive Hover Crosshair (updated dynamically) -->
+        <!-- Persistent Scrubber / Playback Cursor -->
+        <g class="scrub-layer" style="${selIdx !== null ? '' : 'display:none;'}">
+          <line class="scrub-line" x1="${selIdx !== null ? xOf(selIdx).toFixed(1) : 0}" y1="${pad.top}"
+                x2="${selIdx !== null ? xOf(selIdx).toFixed(1) : 0}" y2="${pad.top + plotH}"
+                stroke="var(--chart-primary)" stroke-width="1.8" opacity="0.72" />
+          <circle class="scrub-halo" cx="${selIdx !== null ? xOf(selIdx).toFixed(1) : 0}" cy="${selIdx !== null ? yOf(p50Vals[selIdx]).toFixed(1) : 0}"
+                  r="11" fill="var(--chart-primary)" opacity="0.18" />
+          <circle class="scrub-dot" cx="${selIdx !== null ? xOf(selIdx).toFixed(1) : 0}" cy="${selIdx !== null ? yOf(p50Vals[selIdx]).toFixed(1) : 0}"
+                  r="5.5" fill="var(--chart-primary)" stroke="var(--surface-card)" stroke-width="2.2" />
+        </g>
+
+        <!-- Interactive Hover Crosshair -->
         <g class="hover-layer" style="display:none;">
           <line class="hover-line" x1="0" y1="${pad.top}" x2="0" y2="${pad.top + plotH}"
                 stroke="var(--text-secondary)" stroke-width="1" stroke-dasharray="3 3" />
@@ -279,7 +299,7 @@ export function renderWealthChart(container, sim, options = {}) {
           <circle class="hover-dot-p10" cx="0" cy="0" r="3.5" fill="var(--danger)" stroke="var(--surface-card)" stroke-width="1.5" />
         </g>
 
-        <!-- Invisible hover capture overlay -->
+        <!-- Invisible hover & click capture overlay -->
         <rect class="hover-overlay" x="${pad.left}" y="${pad.top}" width="${plotW}" height="${plotH}"
               fill="transparent" style="cursor:crosshair;" />
       </svg>
@@ -288,6 +308,35 @@ export function renderWealthChart(container, sim, options = {}) {
   `;
 
   container.innerHTML = svgHtml;
+
+  // Store lightweight geometry lookup for 60fps cursor scrubbing without full re-render
+  container._wealthMeta = {
+    currentAge: eff.currentAge,
+    n,
+    xOf,
+    yOf,
+    p50Vals,
+  };
+
+  // Trigger smooth line draw when `animate` is requested
+  if (animate) {
+    const mainLine = container.querySelector('.chart-main-line');
+    if (mainLine && typeof mainLine.getTotalLength === 'function') {
+      const len = mainLine.getTotalLength();
+      mainLine.style.strokeDasharray = `${len}`;
+      mainLine.style.strokeDashoffset = `${len}`;
+      mainLine.getBoundingClientRect();
+      mainLine.style.transition = 'stroke-dashoffset 680ms cubic-bezier(0.22, 1, 0.36, 1)';
+      mainLine.style.strokeDashoffset = '0';
+      setTimeout(() => {
+        if (mainLine.isConnected) {
+          mainLine.style.strokeDasharray = '';
+          mainLine.style.strokeDashoffset = '';
+          mainLine.style.transition = '';
+        }
+      }, 720);
+    }
+  }
 
   const frame = container.querySelector('.chart-frame');
   const svg = container.querySelector('.chart-svg');
@@ -298,13 +347,16 @@ export function renderWealthChart(container, sim, options = {}) {
   const dotP10 = container.querySelector('.hover-dot-p10');
   const tooltip = container.querySelector('.chart-tooltip');
 
-  function updateHover(clientX) {
+  function getIdxFromClientX(clientX) {
     const rect = svg.getBoundingClientRect();
     const scaleX = width / rect.width;
     const svgX = (clientX - rect.left) * scaleX;
     const ratio = Math.max(0, Math.min(1, (svgX - pad.left) / plotW));
-    const idx = Math.round(ratio * (n - 1));
+    return Math.round(ratio * (n - 1));
+  }
 
+  function updateHover(clientX) {
+    const idx = getIdxFromClientX(clientX);
     const row = det[idx];
     const pt = pct[idx];
     const cx = xOf(idx);
@@ -361,13 +413,14 @@ export function renderWealthChart(container, sim, options = {}) {
         { showSign: true }
       )}</span></div>
       ${eventsHtml}
+      <div class="tt-hint">點擊圖表可定位時光機至 ${row.age} 歲</div>
     `;
 
     tooltip.style.display = 'block';
     const frameRect = frame.getBoundingClientRect();
-    const ttWidth = tooltip.offsetWidth || 220;
+    const ttWidth = tooltip.offsetWidth || 228;
     const relX = clientX - frameRect.left;
-    const leftPos = relX > frameRect.width * 0.58 ? relX - ttWidth - 14 : relX + 14;
+    const leftPos = relX > frameRect.width * 0.56 ? relX - ttWidth - 14 : relX + 14;
     tooltip.style.left = `${Math.max(8, Math.min(frameRect.width - ttWidth - 8, leftPos))}px`;
     tooltip.style.top = '10px';
   }
@@ -379,10 +432,21 @@ export function renderWealthChart(container, sim, options = {}) {
 
   overlay.addEventListener('mousemove', (e) => updateHover(e.clientX));
   overlay.addEventListener('mouseleave', hideHover);
+  overlay.addEventListener('click', (e) => {
+    if (typeof onSelectAge === 'function') {
+      const idx = getIdxFromClientX(e.clientX);
+      onSelectAge(det[idx].age);
+    }
+  });
   overlay.addEventListener(
     'touchstart',
     (e) => {
-      if (e.touches[0]) updateHover(e.touches[0].clientX);
+      if (e.touches[0]) {
+        updateHover(e.touches[0].clientX);
+        if (typeof onSelectAge === 'function') {
+          onSelectAge(det[getIdxFromClientX(e.touches[0].clientX)].age);
+        }
+      }
     },
     { passive: true }
   );
@@ -396,10 +460,43 @@ export function renderWealthChart(container, sim, options = {}) {
 }
 
 /**
+ * Move the persistent timeline cursor on the Wealth Chart at 60fps without rebuilding the SVG.
+ */
+export function updateWealthCursor(container, age) {
+  if (!container || !container._wealthMeta) return;
+  const { currentAge, n, xOf, yOf, p50Vals } = container._wealthMeta;
+  const layer = container.querySelector('.scrub-layer');
+  if (!layer) return;
+  if (age === null || age === undefined) {
+    layer.style.display = 'none';
+    return;
+  }
+  const idx = Math.max(0, Math.min(n - 1, Math.round(age) - currentAge));
+  const cx = xOf(idx).toFixed(1);
+  const cy = yOf(p50Vals[idx]).toFixed(1);
+  layer.style.display = 'block';
+  const line = layer.querySelector('.scrub-line');
+  const halo = layer.querySelector('.scrub-halo');
+  const dot = layer.querySelector('.scrub-dot');
+  if (line) {
+    line.setAttribute('x1', cx);
+    line.setAttribute('x2', cx);
+  }
+  if (halo) {
+    halo.setAttribute('cx', cx);
+    halo.setAttribute('cy', cy);
+  }
+  if (dot) {
+    dot.setAttribute('cx', cx);
+    dot.setAttribute('cy', cy);
+  }
+}
+
+/**
  * Render the Annual Cashflow Breakdown Chart (Stacked Funding Bars + Total Spending Overlay Line).
  */
 export function renderCashflowChart(container, sim, options = {}) {
-  const { mode = 'real' } = options;
+  const { mode = 'real', animate = false } = options;
   const isReal = mode === 'real';
   const det = sim.deterministic;
   const eff = sim.config;
@@ -489,7 +586,7 @@ export function renderCashflowChart(container, sim, options = {}) {
           const h = Math.max(0, yBot - yTop);
           return `<rect x="${x.toFixed(1)}" y="${yTop.toFixed(1)}" width="${barW.toFixed(1)}" height="${h.toFixed(
             1
-          )}" fill="${seg.color}" rx="1" />`;
+          )}" fill="${seg.color}" rx="1.2" />`;
         })
         .join('');
     })
@@ -500,7 +597,7 @@ export function renderCashflowChart(container, sim, options = {}) {
     .join(' ');
 
   const svgHtml = `
-    <div class="chart-frame" data-chart="cashflow">
+    <div class="chart-frame ${animate ? 'chart-animate' : ''}" data-chart="cashflow">
       <svg viewBox="0 0 ${width} ${height}" class="chart-svg" role="img" aria-label="年度收入來源與支出結構圖">
         ${yTicks
           .map((val) => {
@@ -529,7 +626,6 @@ export function renderCashflowChart(container, sim, options = {}) {
 
         <g class="cf-bars">${barsHtml}</g>
 
-        <!-- Retirement age vertical line -->
         <line x1="${retireX.toFixed(1)}" y1="${pad.top}" x2="${retireX.toFixed(1)}" y2="${pad.top + plotH}"
               stroke="var(--chart-retire-line)" stroke-width="1.4" stroke-dasharray="4 4" />
         <text x="${Math.min(width - pad.right - 42, Math.max(pad.left + 42, retireX)).toFixed(1)}" y="${pad.top - 8}"
@@ -537,10 +633,8 @@ export function renderCashflowChart(container, sim, options = {}) {
           ${eff.retireAge}歲退休
         </text>
 
-        <!-- Total Spending Line Overlay -->
-        <path d="${spendLinePath}" fill="none" stroke="var(--chart-spend-line)" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round" />
+        <path class="cf-spend-line" d="${spendLinePath}" fill="none" stroke="var(--chart-spend-line)" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round" />
 
-        <!-- Hover highlight -->
         <rect class="cf-hover-band" x="0" y="${pad.top}" width="${slotW.toFixed(1)}" height="${plotH}"
               fill="var(--chart-hover-band)" style="display:none; pointer-events:none;" />
 
@@ -593,9 +687,9 @@ export function renderCashflowChart(container, sim, options = {}) {
 
     tooltip.style.display = 'block';
     const frameRect = frame.getBoundingClientRect();
-    const ttWidth = tooltip.offsetWidth || 220;
+    const ttWidth = tooltip.offsetWidth || 228;
     const relX = clientX - frameRect.left;
-    const leftPos = relX > frameRect.width * 0.58 ? relX - ttWidth - 14 : relX + 14;
+    const leftPos = relX > frameRect.width * 0.56 ? relX - ttWidth - 14 : relX + 14;
     tooltip.style.left = `${Math.max(8, Math.min(frameRect.width - ttWidth - 8, leftPos))}px`;
     tooltip.style.top = '10px';
   }

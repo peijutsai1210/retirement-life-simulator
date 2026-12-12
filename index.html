@@ -3,8 +3,8 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>人生退休模擬器 — 平行人生劇本、薪資分紅預估與蒙地卡羅模擬</title>
-  <meta name="description" content="全方位互動式人生退休模擬器：自訂多種平行人生（買房、生小孩、加速升職）並自動儲存，支援月薪與分紅未來薪資預估、月支出規劃、台灣勞保勞退與 500 次蒙地卡羅風險模擬。" />
+  <title>人生退休模擬器 — 平行人生劇本、時光機推演與蒙地卡羅模擬</title>
+  <meta name="description" content="高互動式人生退休模擬器：自訂多種平行人生（買房、生小孩、加速升職）並自動儲存，內建人生時光機播放器、月薪與分紅預估、事件展開即時拖拉與 500 次蒙地卡羅風險模擬。" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600;700&family=Noto+Sans+TC:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@500;600;700&display=swap" rel="stylesheet" />
@@ -22,7 +22,7 @@
         </div>
         <div>
           <h1 class="brand-title">人生退休模擬器</h1>
-          <p class="brand-sub">平行人生儲存比較・月薪與分紅預估・蒙地卡羅風險模擬</p>
+          <p class="brand-sub">平行人生互動對照・人生時光機推演・月薪分紅與蒙地卡羅模擬</p>
         </div>
       </div>
 
@@ -81,17 +81,26 @@
       <button id="btn-clear-stress" type="button" class="btn btn-sm">關閉所有壓力測試</button>
     </div>
 
-    <!-- KPI Summary Cards -->
+    <!-- KPI Summary Cards (with Animated Radial Gauge & Rolling Numbers) -->
     <section class="kpi-grid" aria-label="核心模擬指標">
-      <article class="kpi-card">
-        <div class="kpi-top">
-          <span class="kpi-label">退休計畫成功率</span>
-          <span id="kpi-grade-badge" class="status-badge success">穩健充裕</span>
+      <article class="kpi-card kpi-card-gauge">
+        <div class="kpi-gauge-wrap" aria-hidden="true">
+          <svg class="kpi-gauge-svg" viewBox="0 0 64 64">
+            <circle class="kpi-gauge-track" cx="32" cy="32" r="26" />
+            <circle id="kpi-gauge-arc" class="kpi-gauge-arc success" cx="32" cy="32" r="26" stroke-dasharray="163.36" stroke-dashoffset="163.36" />
+          </svg>
+          <div id="kpi-gauge-pct" class="kpi-gauge-center mono">—</div>
         </div>
-        <div id="kpi-success-rate" class="kpi-value mono">—</div>
-        <div class="kpi-meta">
-          <span id="kpi-success-sub">500 次蒙地卡羅市場模擬</span>
-          <span id="kpi-success-delta" class="kpi-delta" hidden></span>
+        <div class="kpi-content">
+          <div class="kpi-top">
+            <span class="kpi-label">退休計畫成功率</span>
+            <span id="kpi-grade-badge" class="status-badge success">穩健充裕</span>
+          </div>
+          <div id="kpi-success-rate" class="kpi-value mono">—</div>
+          <div class="kpi-meta">
+            <span id="kpi-success-sub">500 次蒙地卡羅市場模擬</span>
+            <span id="kpi-success-delta" class="kpi-delta" hidden></span>
+          </div>
         </div>
       </article>
 
@@ -135,7 +144,8 @@
     <div class="workspace-grid">
       <!-- Left: Parameter Controls -->
       <aside class="panel-card controls-panel" aria-label="退休參數設定">
-        <div class="control-tabs" role="tablist">
+        <div class="control-tabs" id="control-tabs" role="tablist">
+          <span id="control-ink-bar" class="tab-ink-bar" aria-hidden="true"></span>
           <button type="button" class="control-tab active" data-ctab="basic" role="tab" aria-selected="true">基本與薪資</button>
           <button type="button" class="control-tab" data-ctab="events" role="tab" aria-selected="false">人生事件</button>
           <button type="button" class="control-tab" data-ctab="invest" role="tab" aria-selected="false">投資通膨</button>
@@ -183,7 +193,7 @@
 
             <div class="base-save-bar">
               <span class="base-save-text">想讓「買房／生小孩」都套用你的年齡、薪資與支出？</span>
-              <button id="btn-sync-base-all" type="button" class="btn btn-primary btn-sm">存為我的基本資料並同步全部人生</button>
+              <button id="btn-sync-base-all" type="button" class="btn btn-primary btn-sm">存為基本資料並同步全部人生</button>
             </div>
 
             <h2 class="section-heading">現在月薪、分紅與未來薪資預估</h2>
@@ -325,9 +335,9 @@
             </div>
           </div>
 
-          <!-- Tab 2: Life Events (Buy House, Kids, Promotions, etc.) -->
+          <!-- Tab 2: Life Events (Click any card to expand inline quick-edit!) -->
           <div id="cpane-events" class="control-pane" role="tabpanel">
-            <h2 class="section-heading">此人生的重大事件（勾選可即時開關）</h2>
+            <h2 class="section-heading">此人生的重大事件（點選可展開即時修改金額／年齡）</h2>
             <div id="event-list" class="event-list"></div>
 
             <h2 class="section-heading">一鍵加入常見事件（買房／育兒／加速升職）</h2>
@@ -486,14 +496,14 @@
             </div>
           </div>
 
-          <!-- Tab 5: Stress Tests -->
+          <!-- Tab 5: Stress Tests (with Live Impact Badges) -->
           <div id="cpane-stress" class="control-pane" role="tabpanel">
             <h2 class="section-heading">極端情境壓力測試</h2>
-            <p class="field-hint" style="margin:0;">開啟以下任一情境，右側圖表與成功率會立即反映衝擊。</p>
+            <p class="field-hint" style="margin:0;">開啟以下任一情境，右側圖表、儀表環與成功率會即時反映衝擊。</p>
 
-            <label class="toggle-row" for="chk-stressCrash">
+            <label class="toggle-row" id="stress-card-crash" for="chk-stressCrash">
               <div class="toggle-text">
-                <span class="toggle-title">退休首年遭遇 -30% 金融海嘯</span>
+                <span class="toggle-title">退休首年遭遇 -30% 金融海嘯 <span id="stress-impact-crash" class="status-badge"></span></span>
                 <span class="toggle-desc">檢驗「報酬順序風險」對提領初期的殺傷力</span>
               </div>
               <span class="switch">
@@ -502,9 +512,9 @@
               </span>
             </label>
 
-            <label class="toggle-row" for="chk-stressHighInflation">
+            <label class="toggle-row" id="stress-card-inflation" for="chk-stressHighInflation">
               <div class="toggle-text">
-                <span class="toggle-title">長期高通膨時代（+1.5%）</span>
+                <span class="toggle-title">長期高通膨時代（+1.5%） <span id="stress-impact-inflation" class="status-badge"></span></span>
                 <span class="toggle-desc">測試通膨高於預期時，實質購買力的侵蝕幅度</span>
               </div>
               <span class="switch">
@@ -513,9 +523,9 @@
               </span>
             </label>
 
-            <label class="toggle-row" for="chk-stressLongevity">
+            <label class="toggle-row" id="stress-card-longevity" for="chk-stressLongevity">
               <div class="toggle-text">
-                <span class="toggle-title">百歲長壽風險（模擬至 100 歲）</span>
+                <span class="toggle-title">百歲長壽風險（模擬至 100 歲） <span id="stress-impact-longevity" class="status-badge"></span></span>
                 <span class="toggle-desc">預防「人還在，錢先花完」的超長壽情境</span>
               </div>
               <span class="switch">
@@ -524,9 +534,9 @@
               </span>
             </label>
 
-            <label class="toggle-row" for="chk-stressPensionCut">
+            <label class="toggle-row" id="stress-card-pension" for="chk-stressPensionCut">
               <div class="toggle-text">
-                <span class="toggle-title">勞保年金改革打七折</span>
+                <span class="toggle-title">勞保年金改革打七折 <span id="stress-impact-pension" class="status-badge"></span></span>
                 <span class="toggle-desc">將勞保老年給付直接下調至 70%</span>
               </div>
               <span class="switch">
@@ -538,11 +548,12 @@
         </div>
       </aside>
 
-      <!-- Right: Visualizations & Analytics -->
+      <!-- Right: Visualizations & Interactive Life Time-Machine -->
       <section class="panel-card" aria-label="模擬結果視覺化">
         <div class="viz-header">
-          <div class="viz-tabs" role="tablist">
-            <button type="button" class="viz-tab active" data-vtab="wealth" role="tab" aria-selected="true">資產走勢與模擬</button>
+          <div class="viz-tabs" id="viz-tabs" role="tablist">
+            <span id="viz-pill-indicator" class="viz-pill-indicator" aria-hidden="true"></span>
+            <button type="button" class="viz-tab active" data-vtab="wealth" role="tab" aria-selected="true">資產走勢與時光機</button>
             <button type="button" class="viz-tab" data-vtab="cashflow" role="tab" aria-selected="false">薪資與現金流預估</button>
             <button type="button" class="viz-tab" data-vtab="insights" role="tab" aria-selected="false">平行人生比較與健檢</button>
             <button type="button" class="viz-tab" data-vtab="ledger" role="tab" aria-selected="false">逐年明細表</button>
@@ -561,7 +572,7 @@
         </div>
 
         <div class="viz-body">
-          <!-- View 1: Wealth Fan Chart -->
+          <!-- View 1: Wealth Fan Chart + Interactive Life Time-Machine Player -->
           <div id="vpane-wealth" class="viz-pane active" role="tabpanel">
             <div class="chart-legend" id="wealth-legend">
               <span class="legend-item"><span class="legend-swatch" style="background:var(--chart-primary);"></span>中位數資產 (P50)</span>
@@ -570,7 +581,45 @@
               <span class="legend-item"><span class="legend-swatch dashed" style="border-color:var(--chart-det);"></span>固定報酬基準</span>
               <span class="legend-item" id="legend-compare-item" hidden><span class="legend-swatch dashed" style="border-color:var(--chart-compare);"></span><span id="legend-compare-name">對照人生 (P50)</span></span>
             </div>
+
             <div id="wealth-chart-container"></div>
+
+            <!-- Interactive Life Time-Machine Scrubber -->
+            <div class="time-machine" id="time-machine" aria-label="人生時光機播放器">
+              <div class="tm-controls-row">
+                <button id="btn-tm-play" type="button" class="tm-play-btn" title="播放或暫停人生資產推演（空白鍵）">
+                  <span id="tm-play-icon">▶</span>
+                  <span id="tm-play-label">播放我的人生</span>
+                </button>
+                <button id="btn-tm-speed" type="button" class="btn btn-sm mono" title="切換播放速度">1x</button>
+                <div class="tm-slider-wrap">
+                  <span id="tm-age-readout" class="tm-age-pill mono">30 歲</span>
+                  <input id="rng-tm-age" type="range" min="30" max="90" step="1" value="30" aria-label="人生時光機年齡拉桿" />
+                </div>
+                <span id="tm-stage-badge" class="status-badge success">工作累積期</span>
+              </div>
+
+              <div class="tm-story-grid">
+                <div class="tm-stat">
+                  <span class="tm-stat-label">該年資產中位數 (P50)</span>
+                  <span id="tm-stat-wealth" class="tm-stat-val mono">—</span>
+                </div>
+                <div class="tm-stat">
+                  <span class="tm-stat-label">該年總收入（含分紅／年金）</span>
+                  <span id="tm-stat-inflow" class="tm-stat-val mono">—</span>
+                </div>
+                <div class="tm-stat">
+                  <span class="tm-stat-label">該年總支出（含事件／醫療）</span>
+                  <span id="tm-stat-outflow" class="tm-stat-val mono">—</span>
+                </div>
+                <div class="tm-stat">
+                  <span class="tm-stat-label">年度淨現金流</span>
+                  <span id="tm-stat-net" class="tm-stat-val mono">—</span>
+                </div>
+              </div>
+
+              <div id="tm-milestones-strip" class="tm-events-strip" aria-label="快速跳轉人生關鍵節點"></div>
+            </div>
 
             <div class="milestone-grid">
               <div class="milestone-item">
@@ -630,7 +679,7 @@
                   <tr>
                     <th>人生名稱</th>
                     <th class="num">年齡設定</th>
-                    <th class="num">成功率</th>
+                    <th class="num">成功率視覺條</th>
                     <th class="num">退休資產(實質)</th>
                     <th class="num">終老 P50(實質)</th>
                     <th class="num">退休前總薪資</th>
@@ -764,9 +813,12 @@
     </form>
   </div>
 
+  <!-- Floating Toast Container -->
+  <div id="toast-container" class="toast-container" aria-live="polite" aria-atomic="true"></div>
+
   <footer class="site-footer">
     <span>人生退休模擬器 — 所有計算與蒙地卡羅模擬僅供個人理財與生涯情境試算參考，不構成投資建議。</span>
-    <span>所有平行人生與基本設定皆自動儲存於您的瀏覽器本機，並可隨時匯出 JSON 備份。</span>
+    <span>提示：按下空白鍵可播放／暫停「人生時光機」；點選任一人生事件可直接展開編輯金額與年齡。</span>
   </footer>
 
   <script type="module" src="./src/app.js"></script>
