@@ -3,8 +3,8 @@ import { formatWan } from './engine.js';
 /**
  * Compute nice rounded axis ticks from 0 to maxVal.
  */
-function computeNiceScale(maxVal, targetTicks = 5) {
-  const safeMax = Math.max(100, maxVal);
+function computeNiceScale(maxVal, targetTicks = 5, minTop = 100) {
+  const safeMax = Math.max(minTop, maxVal);
   const roughStep = safeMax / targetTicks;
   const magnitude = Math.pow(10, Math.floor(Math.log10(roughStep)));
   const normalized = roughStep / magnitude;
@@ -716,3 +716,482 @@ export function renderCashflowChart(container, sim, options = {}) {
     { passive: true }
   );
 }
+
+/**
+ * Render the dedicated Annual Projected Salary Chart (Base Salary + Bonus + Career/Promotion Events)
+ * across every working year, supporting Annual (萬/年) and Monthly Equivalent (萬/月) toggles.
+ */
+export function renderSalaryChart(container, sim, options = {}) {
+  const { mode = 'real', period = 'annual', animate = false } = options;
+  const isReal = mode === 'real';
+  const isMonthly = period === 'monthly';
+  const div = isMonthly ? 12 : 1;
+  const unitSuffix = isMonthly ? '/月' : '/年';
+  const eff = sim.config;
+
+  const working = sim.deterministic.filter((r) => !r.isRetired);
+  if (working.length === 0) {
+    container.innerHTML = `<div class="chart-empty">目前已達預計退休年齡（${eff.retireAge} 歲），無退休前工作薪資預估期間；可調高「預計退休年齡」檢視未來薪資走勢。</div>`;
+    return;
+  }
+
+  const width = 820;
+  const height = 310;
+  const pad = { top: 28, right: 24, bottom: 42, left: 74 };
+  const plotW = width - pad.left - pad.right;
+  const plotH = height - pad.top - pad.bottom;
+
+  const series = working.map((r, idx) => {
+    const base = (isReal ? r.baseSalaryReal : r.baseSalary) / div;
+    const bonus = (isReal ? r.bonusReal : r.bonus) / div;
+    const eventInc = (isReal ? r.eventIncomeReal : r.eventIncome) / div;
+    const total = base + bonus + eventInc;
+    const altTotal = ((isReal ? r.salary + r.eventIncome : r.salaryReal + r.eventIncomeReal)) / div;
+    const baseMonthly = (isReal ? r.baseSalaryReal : r.baseSalary) / 12;
+    const incomeEvents = r.activeEvents.filter((e) => e.type === 'income');
+    return {
+      idx,
+      age: r.age,
+      yearNum: idx + 1,
+      base,
+      bonus,
+      eventInc,
+      total,
+      altTotal,
+      baseMonthly,
+      incomeEvents,
+    };
+  });
+
+  const baselineVal = series[0].total;
+  let rawMax = 0;
+  let peakIdx = 0;
+  for (let i = 0; i < series.length; i++) {
+    if (series[i].total >= rawMax) {
+      rawMax = series[i].total;
+      peakIdx = i;
+    }
+  }
+
+  const { top: yMax, ticks: yTicks } = computeNiceScale(rawMax * 1.12, 4, isMonthly ? 5 : 40);
+  const n = series.length;
+  const slotW = plotW / n;
+  const barW = Math.max(4, Math.min(34, slotW * 0.68));
+  const xCenter = (i) => pad.left + (i + 0.5) * slotW;
+  const yOf = (val) => pad.top + plotH - (Math.max(0, Math.min(yMax, val)) / yMax) * plotH;
+
+  const xStep = n <= 12 ? 1 : n <= 24 ? 2 : 5;
+  const xTicks = [];
+  for (let i = 0; i < n; i++) {
+    const age = series[i].age;
+    if (i === 0 || i === n - 1 || age % xStep === 0) {
+      if (xTicks.length === 0 || i - xTicks[xTicks.length - 1].i >= (n <= 12 ? 1 : 2)) {
+        xTicks.push({ i, age });
+      }
+    }
+  }
+
+  const barsHtml = series
+    .map((s, i) => {
+      const x = xCenter(i) - barW / 2;
+      let yCur = 0;
+      const segs = [
+        { val: s.base, color: 'var(--chart-salary)' },
+        { val: s.bonus, color: 'var(--chart-withdraw)' },
+        { val: s.eventInc, color: 'var(--chart-event-inc)' },
+      ];
+      return segs
+        .map((seg) => {
+          if (seg.val <= 0.005) return '';
+          const yt = yOf(yCur + seg.val);
+          const yb = yOf(yCur);
+          yCur += seg.val;
+          return `<rect x="${x.toFixed(1)}" y="${yt.toFixed(1)}" width="${barW.toFixed(1)}" height="${Math.max(
+            0,
+            yb - yt
+          ).toFixed(1)}" fill="${seg.color}" rx="1.5" />`;
+        })
+        .join('');
+    })
+    .join('');
+
+  const trendPath = series
+    .map((s, i) => `${i === 0 ? 'M' : 'L'}${xCenter(i).toFixed(1)},${yOf(s.total).toFixed(1)}`)
+    .join(' ');
+
+  const baseY = yOf(baselineVal);
+  const peak = series[peakIdx];
+  const peakX = xCenter(peakIdx);
+  const peakY = yOf(peak.total);
+
+  container.innerHTML = `
+    <div class="chart-frame ${animate ? 'chart-animate' : ''}" data-chart="salary">
+      <svg viewBox="0 0 ${width} ${height}" class="chart-svg" role="img" aria-label="每年預估薪資走勢圖">
+        ${yTicks
+          .map((val) => {
+            const y = yOf(val);
+            return `
+              <line x1="${pad.left}" y1="${y.toFixed(1)}" x2="${width - pad.right}" y2="${y.toFixed(1)}"
+                    stroke="var(--chart-grid)" stroke-width="1" />
+              <text x="${pad.left - 10}" y="${(y + 4).toFixed(1)}" text-anchor="end"
+                    fill="var(--text-muted)" font-size="12" class="tabular-nums">
+                ${val === 0 ? '0' : formatWan(val, { compact: true })}
+              </text>
+            `;
+          })
+          .join('')}
+
+        ${xTicks
+          .map(
+            ({ i, age }) => `
+              <text x="${xCenter(i).toFixed(1)}" y="${height - 12}" text-anchor="middle"
+                    fill="var(--text-muted)" font-size="12" class="tabular-nums">
+                ${age}歲
+              </text>
+            `
+          )
+          .join('')}
+
+        <g class="cf-bars">${barsHtml}</g>
+
+        <!-- Current Salary Baseline Reference -->
+        ${
+          baselineVal > 0
+            ? `
+          <line x1="${pad.left}" y1="${baseY.toFixed(1)}" x2="${width - pad.right}" y2="${baseY.toFixed(1)}"
+                stroke="var(--text-muted)" stroke-width="1.2" stroke-dasharray="4 4" opacity="0.7" />
+          <text x="${pad.left + 6}" y="${Math.max(pad.top + 12, baseY - 6).toFixed(1)}"
+                fill="var(--text-muted)" font-size="12" font-weight="600">
+            今年基準 ${formatWan(baselineVal, { compact: true })}${unitSuffix}
+          </text>`
+            : ''
+        }
+
+        <!-- Total Salary Trendline -->
+        ${n >= 2 ? `<path d="${trendPath}" fill="none" stroke="var(--chart-primary)" stroke-width="2" stroke-linejoin="round" opacity="0.85" />` : ''}
+
+        <!-- Peak Salary Marker -->
+        <circle cx="${peakX.toFixed(1)}" cy="${peakY.toFixed(1)}" r="4.5" fill="var(--chart-primary)" stroke="var(--surface-card)" stroke-width="2" />
+        <text x="${Math.min(width - pad.right - 4, Math.max(pad.left + 48, peakX)).toFixed(1)}"
+              y="${Math.max(pad.top - 6, peakY - 9).toFixed(1)}"
+              text-anchor="${peakX > width - 140 ? 'end' : 'middle'}"
+              fill="var(--chart-primary)" font-size="12" font-weight="700">
+          ${peak.age}歲高峰 ${formatWan(peak.total, { compact: true })}${unitSuffix}
+        </text>
+
+        <!-- Hover Highlight -->
+        <rect class="sal-hover-band" x="0" y="${pad.top}" width="${slotW.toFixed(1)}" height="${plotH}"
+              fill="var(--chart-hover-band)" style="display:none; pointer-events:none;" />
+        <rect class="hover-overlay" x="${pad.left}" y="${pad.top}" width="${plotW}" height="${plotH}"
+              fill="transparent" style="cursor:crosshair;" />
+      </svg>
+      <div class="chart-tooltip" role="status" aria-live="polite"></div>
+    </div>
+  `;
+
+  const frame = container.querySelector('.chart-frame');
+  const svg = container.querySelector('.chart-svg');
+  const overlay = container.querySelector('.hover-overlay');
+  const hoverBand = container.querySelector('.sal-hover-band');
+  const tooltip = container.querySelector('.chart-tooltip');
+
+  function updateHover(clientX) {
+    const rect = svg.getBoundingClientRect();
+    const svgX = ((clientX - rect.left) / rect.width) * width;
+    const idx = Math.max(0, Math.min(n - 1, Math.floor((svgX - pad.left) / slotW)));
+    const s = series[idx];
+    const growthPct = baselineVal > 0 ? ((s.total - baselineVal) / baselineVal) * 100 : 0;
+
+    hoverBand.style.display = 'block';
+    hoverBand.setAttribute('x', (pad.left + idx * slotW).toFixed(1));
+
+    const evtChips = s.incomeEvents.length
+      ? `<div class="tt-events">${s.incomeEvents
+          .map(
+            (e) =>
+              `<span class="tt-event-chip income">${escapeHtml(e.name)} +${formatWan(
+                (isReal ? e.realAmount : e.nominalAmount) / div,
+                { compact: true }
+              )}</span>`
+          )
+          .join('')}</div>`
+      : '';
+
+    tooltip.innerHTML = `
+      <div class="tt-head">
+        <strong>${s.age} 歲（第 ${s.yearNum} 年）</strong>
+        <span class="tt-stage working">${growthPct >= 0 ? '+' : ''}${growthPct.toFixed(0)}% vs 今年</span>
+      </div>
+      <div class="tt-row primary"><span>預估總薪資（${isMonthly ? '月均' : '年計'}）</span><strong class="tabular-nums">${formatWan(s.total)}${unitSuffix}</strong></div>
+      <div class="tt-row"><span>預估基本月薪</span><span class="tabular-nums">${s.baseMonthly.toFixed(1)} 萬/月</span></div>
+      <div class="tt-row"><span>基本薪資${isMonthly ? '（月）' : '（12個月）'}</span><span class="tabular-nums">${formatWan(s.base)}</span></div>
+      ${s.bonus > 0.01 ? `<div class="tt-row"><span>年終與分紅${isMonthly ? '（月攤）' : ''}</span><span class="tabular-nums">${formatWan(s.bonus)}</span></div>` : ''}
+      ${s.eventInc > 0.01 ? `<div class="tt-row"><span>升職／副業事件</span><span class="tabular-nums">+${formatWan(s.eventInc)}</span></div>` : ''}
+      <div class="tt-divider"></div>
+      <div class="tt-row muted"><span>${isReal ? '換算未來名目' : '等值今日購買力'}</span><span class="tabular-nums">${formatWan(s.altTotal)}${unitSuffix}</span></div>
+      ${evtChips}
+    `;
+
+    tooltip.style.display = 'block';
+    const frameRect = frame.getBoundingClientRect();
+    const ttWidth = tooltip.offsetWidth || 232;
+    const relX = clientX - frameRect.left;
+    const leftPos = relX > frameRect.width * 0.56 ? relX - ttWidth - 14 : relX + 14;
+    tooltip.style.left = `${Math.max(8, Math.min(frameRect.width - ttWidth - 8, leftPos))}px`;
+    tooltip.style.top = '10px';
+  }
+
+  function hideHover() {
+    hoverBand.style.display = 'none';
+    tooltip.style.display = 'none';
+  }
+
+  overlay.addEventListener('mousemove', (e) => updateHover(e.clientX));
+  overlay.addEventListener('mouseleave', hideHover);
+  overlay.addEventListener('touchstart', (e) => { if (e.touches[0]) updateHover(e.touches[0].clientX); }, { passive: true });
+  overlay.addEventListener('touchmove', (e) => { if (e.touches[0]) updateHover(e.touches[0].clientX); }, { passive: true });
+}
+
+/**
+ * Render the dedicated Annual Projected Expense Chart (Daily Living + Healthcare + Life Event Expenses)
+ * across the entire simulated lifespan, with optional Income Reference overlay line.
+ */
+export function renderExpenseChart(container, sim, options = {}) {
+  const { mode = 'real', period = 'annual', showIncomeRef = true, animate = false } = options;
+  const isReal = mode === 'real';
+  const isMonthly = period === 'monthly';
+  const div = isMonthly ? 12 : 1;
+  const unitSuffix = isMonthly ? '/月' : '/年';
+  const det = sim.deterministic;
+  const eff = sim.config;
+  const n = det.length;
+
+  if (n < 2) {
+    container.innerHTML = '<div class="chart-empty">模擬年數不足。</div>';
+    return;
+  }
+
+  const width = 820;
+  const height = 320;
+  const pad = { top: 30, right: 24, bottom: 42, left: 74 };
+  const plotW = width - pad.left - pad.right;
+  const plotH = height - pad.top - pad.bottom;
+
+  const series = det.map((r) => {
+    const baseExp = (isReal ? r.baseExpenseReal : r.baseExpense) / div;
+    const healthExp = (isReal ? r.healthcareExpenseReal : r.healthcareExpense) / div;
+    const eventExp = (isReal ? r.eventExpenseReal : r.eventExpense) / div;
+    const total = baseExp + healthExp + eventExp;
+    const altTotal = (isReal ? r.totalOutflow : r.totalOutflowReal) / div;
+    const incomeRef = (isReal ? r.totalInflowReal : r.totalInflow) / div;
+    const expenseEvents = r.activeEvents.filter((e) => e.type === 'expense');
+    return {
+      age: r.age,
+      isRetired: r.isRetired,
+      inflFactor: r.inflFactor,
+      baseExp,
+      healthExp,
+      eventExp,
+      total,
+      altTotal,
+      incomeRef,
+      expenseEvents,
+    };
+  });
+
+  let rawMax = 0;
+  let peakIdx = 0;
+  let peakExpVal = 0;
+  for (let i = 0; i < n; i++) {
+    const s = series[i];
+    if (s.total > peakExpVal) {
+      peakExpVal = s.total;
+      peakIdx = i;
+    }
+    rawMax = Math.max(rawMax, s.total, showIncomeRef ? s.incomeRef : 0);
+  }
+
+  const { top: yMax, ticks: yTicks } = computeNiceScale(rawMax * 1.1, 4, isMonthly ? 5 : 40);
+  const slotW = plotW / n;
+  const barW = Math.max(3, slotW * 0.72);
+  const xCenter = (i) => pad.left + (i + 0.5) * slotW;
+  const yOf = (val) => pad.top + plotH - (Math.max(0, Math.min(yMax, val)) / yMax) * plotH;
+
+  const ageSpan = eff.lifeExpectancy - eff.currentAge;
+  const xStep = ageSpan <= 30 ? 5 : ageSpan <= 55 ? 5 : 10;
+  const xTicks = [];
+  for (let i = 0; i < n; i++) {
+    const age = series[i].age;
+    if (i === 0 || i === n - 1 || age % xStep === 0) {
+      if (xTicks.length === 0 || i - xTicks[xTicks.length - 1].i >= 2) {
+        xTicks.push({ i, age });
+      }
+    }
+  }
+
+  const retireIdx = Math.max(0, Math.min(n - 1, eff.retireAge - eff.currentAge));
+  const retireX = pad.left + retireIdx * slotW;
+
+  const barsHtml = series
+    .map((s, i) => {
+      const x = xCenter(i) - barW / 2;
+      let yCur = 0;
+      const segs = [
+        { val: s.baseExp, color: 'var(--chart-det)' },
+        { val: s.healthExp, color: 'var(--chart-fi)' },
+        { val: s.eventExp, color: 'var(--warning)' },
+      ];
+      return segs
+        .map((seg) => {
+          if (seg.val <= 0.005) return '';
+          const yt = yOf(yCur + seg.val);
+          const yb = yOf(yCur);
+          yCur += seg.val;
+          return `<rect x="${x.toFixed(1)}" y="${yt.toFixed(1)}" width="${barW.toFixed(1)}" height="${Math.max(
+            0,
+            yb - yt
+          ).toFixed(1)}" fill="${seg.color}" rx="1.2" />`;
+        })
+        .join('');
+    })
+    .join('');
+
+  const incomePath = showIncomeRef
+    ? series.map((s, i) => `${i === 0 ? 'M' : 'L'}${xCenter(i).toFixed(1)},${yOf(s.incomeRef).toFixed(1)}`).join(' ')
+    : '';
+
+  const peak = series[peakIdx];
+  const peakX = xCenter(peakIdx);
+  const peakY = yOf(peak.total);
+
+  container.innerHTML = `
+    <div class="chart-frame ${animate ? 'chart-animate' : ''}" data-chart="expense">
+      <svg viewBox="0 0 ${width} ${height}" class="chart-svg" role="img" aria-label="每年預估支出走勢圖">
+        <!-- Post-retirement shading -->
+        <rect x="${retireX.toFixed(1)}" y="${pad.top}" width="${Math.max(0, width - pad.right - retireX).toFixed(1)}" height="${plotH}"
+              fill="var(--chart-retire-bg)" />
+
+        ${yTicks
+          .map((val) => {
+            const y = yOf(val);
+            return `
+              <line x1="${pad.left}" y1="${y.toFixed(1)}" x2="${width - pad.right}" y2="${y.toFixed(1)}"
+                    stroke="var(--chart-grid)" stroke-width="1" />
+              <text x="${pad.left - 10}" y="${(y + 4).toFixed(1)}" text-anchor="end"
+                    fill="var(--text-muted)" font-size="12" class="tabular-nums">
+                ${val === 0 ? '0' : formatWan(val, { compact: true })}
+              </text>
+            `;
+          })
+          .join('')}
+
+        ${xTicks
+          .map(
+            ({ i, age }) => `
+              <text x="${xCenter(i).toFixed(1)}" y="${height - 12}" text-anchor="middle"
+                    fill="var(--text-muted)" font-size="12" class="tabular-nums">
+                ${age}歲
+              </text>
+            `
+          )
+          .join('')}
+
+        <g class="cf-bars">${barsHtml}</g>
+
+        <!-- Retirement age vertical line -->
+        <line x1="${retireX.toFixed(1)}" y1="${pad.top}" x2="${retireX.toFixed(1)}" y2="${pad.top + plotH}"
+              stroke="var(--chart-retire-line)" stroke-width="1.4" stroke-dasharray="4 4" />
+        <text x="${Math.min(width - pad.right - 42, Math.max(pad.left + 42, retireX)).toFixed(1)}" y="${pad.top - 9}"
+              text-anchor="middle" fill="var(--chart-retire-line)" font-size="12" font-weight="600">
+          ${eff.retireAge}歲退休
+        </text>
+
+        <!-- Optional Income Reference Line -->
+        ${
+          showIncomeRef
+            ? `<path d="${incomePath}" fill="none" stroke="var(--chart-salary)" stroke-width="2" stroke-dasharray="5 3" stroke-linejoin="round" opacity="0.88" />`
+            : ''
+        }
+
+        <!-- Peak Expense Marker -->
+        <circle cx="${peakX.toFixed(1)}" cy="${peakY.toFixed(1)}" r="4.5" fill="var(--danger)" stroke="var(--surface-card)" stroke-width="2" />
+        <text x="${Math.min(width - pad.right - 4, Math.max(pad.left + 52, peakX)).toFixed(1)}"
+              y="${Math.max(pad.top + 12, peakY - 9).toFixed(1)}"
+              text-anchor="${peakX > width - 140 ? 'end' : peakX < pad.left + 80 ? 'start' : 'middle'}"
+              fill="var(--danger)" font-size="12" font-weight="700">
+          ${peak.age}歲支出高峰 ${formatWan(peak.total, { compact: true })}${unitSuffix}
+        </text>
+
+        <!-- Hover Highlight -->
+        <rect class="exp-hover-band" x="0" y="${pad.top}" width="${slotW.toFixed(1)}" height="${plotH}"
+              fill="var(--chart-hover-band)" style="display:none; pointer-events:none;" />
+        <rect class="hover-overlay" x="${pad.left}" y="${pad.top}" width="${plotW}" height="${plotH}"
+              fill="transparent" style="cursor:crosshair;" />
+      </svg>
+      <div class="chart-tooltip" role="status" aria-live="polite"></div>
+    </div>
+  `;
+
+  const frame = container.querySelector('.chart-frame');
+  const svg = container.querySelector('.chart-svg');
+  const overlay = container.querySelector('.hover-overlay');
+  const hoverBand = container.querySelector('.exp-hover-band');
+  const tooltip = container.querySelector('.chart-tooltip');
+
+  function updateHover(clientX) {
+    const rect = svg.getBoundingClientRect();
+    const svgX = ((clientX - rect.left) / rect.width) * width;
+    const idx = Math.max(0, Math.min(n - 1, Math.floor((svgX - pad.left) / slotW)));
+    const s = series[idx];
+    const diff = s.incomeRef - s.total;
+
+    hoverBand.style.display = 'block';
+    hoverBand.setAttribute('x', (pad.left + idx * slotW).toFixed(1));
+
+    const evtChips = s.expenseEvents.length
+      ? `<div class="tt-events">${s.expenseEvents
+          .map(
+            (e) =>
+              `<span class="tt-event-chip expense">${escapeHtml(e.name)} -${formatWan(
+                (isReal ? e.realAmount : e.nominalAmount) / div,
+                { compact: true }
+              )}</span>`
+          )
+          .join('')}</div>`
+      : '';
+
+    tooltip.innerHTML = `
+      <div class="tt-head">
+        <strong>${s.age} 歲預估支出</strong>
+        <span class="tt-stage ${s.isRetired ? 'retired' : 'working'}">${s.isRetired ? '退休期' : '累積期'}</span>
+      </div>
+      <div class="tt-row danger"><span>總支出（${isMonthly ? '月均' : '年計'}）</span><strong class="tabular-nums">${formatWan(s.total)}${unitSuffix}</strong></div>
+      <div class="tt-row"><span>日常基本生活費</span><span class="tabular-nums">${formatWan(s.baseExp)}${unitSuffix}</span></div>
+      ${s.healthExp > 0.01 ? `<div class="tt-row"><span>高齡醫療與長照</span><span class="tabular-nums">${formatWan(s.healthExp)}${unitSuffix}</span></div>` : ''}
+      ${s.eventExp > 0.01 ? `<div class="tt-row"><span>人生重大事件支出</span><span class="tabular-nums">${formatWan(s.eventExp)}${unitSuffix}</span></div>` : ''}
+      <div class="tt-divider"></div>
+      <div class="tt-row ${diff >= 0 ? 'primary' : 'danger'}"><span>${diff >= 0 ? '當期收入結餘' : '超出收入（需動用資產）'}</span><strong class="tabular-nums">${formatWan(diff, { showSign: true })}${unitSuffix}</strong></div>
+      <div class="tt-row muted"><span>${isReal ? '未來名目支出' : '等值今日購買力'}（物價×${s.inflFactor.toFixed(2)}）</span><span class="tabular-nums">${formatWan(s.altTotal)}</span></div>
+      ${evtChips}
+    `;
+
+    tooltip.style.display = 'block';
+    const frameRect = frame.getBoundingClientRect();
+    const ttWidth = tooltip.offsetWidth || 236;
+    const relX = clientX - frameRect.left;
+    const leftPos = relX > frameRect.width * 0.56 ? relX - ttWidth - 14 : relX + 14;
+    tooltip.style.left = `${Math.max(8, Math.min(frameRect.width - ttWidth - 8, leftPos))}px`;
+    tooltip.style.top = '10px';
+  }
+
+  function hideHover() {
+    hoverBand.style.display = 'none';
+    tooltip.style.display = 'none';
+  }
+
+  overlay.addEventListener('mousemove', (e) => updateHover(e.clientX));
+  overlay.addEventListener('mouseleave', hideHover);
+  overlay.addEventListener('touchstart', (e) => { if (e.touches[0]) updateHover(e.touches[0].clientX); }, { passive: true });
+  overlay.addEventListener('touchmove', (e) => { if (e.touches[0]) updateHover(e.touches[0].clientX); }, { passive: true });
+}
+

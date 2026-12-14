@@ -1977,6 +1977,104 @@ input[type='range']::-moz-range-thumb {
   color: var(--text-muted);
 }
 
+/* Dedicated Annual Salary & Annual Expense Subcards */
+.viz-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.viz-subcard {
+  padding: 16px 18px;
+  border-radius: var(--radius-md);
+  background: var(--surface-elevated);
+  border: 1px solid var(--border-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.viz-subhead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.viz-subhead h3 {
+  margin: 0;
+  font-size: 0.94rem;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.viz-subhead-sub {
+  font-size: 0.75rem;
+  color: var(--text-muted);
+  margin-top: 2px;
+}
+
+.viz-subtools {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.mini-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.mini-kpi-card {
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-card);
+  border: 1px solid var(--border-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.mini-kpi-label {
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.mini-kpi-val {
+  font-size: 1.04rem;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.mini-kpi-val.brand { color: var(--brand); }
+.mini-kpi-val.danger { color: var(--danger); }
+
+.mini-kpi-sub {
+  font-size: 0.71rem;
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.chart-empty {
+  padding: 36px 16px;
+  text-align: center;
+  font-size: 0.84rem;
+  color: var(--text-muted);
+  border-radius: var(--radius-md);
+  border: 1px dashed var(--border-strong);
+  background: var(--surface-card);
+}
+
 /* ==========================================================================
    Responsive & Reduced Motion
    ========================================================================== */
@@ -1991,7 +2089,8 @@ input[type='range']::-moz-range-thumb {
   .kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .milestone-grid,
   .insights-grid { grid-template-columns: 1fr; }
-  .tm-story-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .tm-story-grid,
+  .mini-kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 
 @media (max-width: 540px) {

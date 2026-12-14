@@ -293,3 +293,44 @@ test('CSV export includes base salary and bonus columns and formats currency', (
   assert.equal(formatWan(3420), '3,420 萬');
   assert.equal(formatWan(-42.5), '-42.5 萬');
 });
+
+test('salary peak and annual/lifetime expense summaries accurately track spikes and retirement spending', () => {
+  const res = runSimulation({
+    ...DEFAULT_CONFIG,
+    currentAge: 30,
+    retireAge: 40,
+    lifeExpectancy: 45,
+    monthlyIncome: 6.0,
+    annualBonus: 12,
+    incomeGrowthRate: 0.05,
+    monthlyExpensePre: 4.0,     // 48 萬/年
+    monthlyExpenseRetire: 5.0,  // 60 萬/年
+    healthBoostEnabled: false,
+    inflationRate: 0,
+    volatility: 0,
+    events: [
+      {
+        id: 'buy-house',
+        name: '購屋頭期款',
+        category: 'housing',
+        type: 'expense',
+        amount: 250,
+        startAge: 34,
+        endAge: 34,
+        inflationAdjusted: false,
+        enabled: true,
+      },
+    ],
+    monteCarloRuns: 50,
+  });
+
+  assert.equal(res.summary.peakSalaryAge, 39);
+  assert.ok(res.summary.peakBaseMonthlyNominal > 6.0);
+  assert.equal(res.summary.currentYearExpenseNominal, 48);
+  assert.equal(res.summary.firstRetireYearExpenseNominal, 60);
+  assert.equal(res.summary.peakExpenseRealAge, 34);
+  assert.equal(res.summary.peakExpenseReal, 298); // 48 + 250
+  // 10 working years * 48 + 6 retired years * 60 + 250 = 480 + 360 + 250 = 1090
+  assert.equal(res.summary.lifetimeExpenseReal, 1090);
+});
+

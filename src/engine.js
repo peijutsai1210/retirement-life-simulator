@@ -535,12 +535,26 @@ export function runSimulation(rawConfig) {
   let retirementAssetsNominal = eff.currentAssets;
   let retirementAssetsReal = eff.currentAssets;
 
-  // Salary projection tracking
+  // Salary & Expense projection tracking
   let lifetimeSalaryNominal = 0;
   let lifetimeSalaryReal = 0;
   let finalWorkingYearSalaryNominal = 0;
   let finalWorkingYearSalaryReal = 0;
   let finalWorkingAge = null;
+  let peakSalaryNominal = 0;
+  let peakSalaryReal = 0;
+  let peakSalaryAge = null;
+  let peakBaseMonthlyNominal = 0;
+  let peakBaseMonthlyReal = 0;
+
+  let lifetimeExpenseNominal = 0;
+  let lifetimeExpenseReal = 0;
+  let peakExpenseNominal = 0;
+  let peakExpenseNominalAge = eff.currentAge;
+  let peakExpenseReal = 0;
+  let peakExpenseRealAge = eff.currentAge;
+  let firstRetireYearExpenseNominal = 0;
+  let firstRetireYearExpenseReal = 0;
 
   // FI target (4% rule reference in today's TWD)
   const annualRetireSpendToday = eff.monthlyExpenseRetire * 12;
@@ -571,6 +585,20 @@ export function runSimulation(rawConfig) {
     if (row.age === eff.retireAge) {
       retirementAssetsNominal = startAssets;
       retirementAssetsReal = startAssets / row.inflFactor;
+      firstRetireYearExpenseNominal = row.totalOutflow;
+      firstRetireYearExpenseReal = row.totalOutflow / row.inflFactor;
+    }
+
+    const rowExpReal = row.totalOutflow / row.inflFactor;
+    lifetimeExpenseNominal += row.totalOutflow;
+    lifetimeExpenseReal += rowExpReal;
+    if (rowExpReal > peakExpenseReal) {
+      peakExpenseReal = rowExpReal;
+      peakExpenseRealAge = row.age;
+    }
+    if (row.totalOutflow > peakExpenseNominal) {
+      peakExpenseNominal = row.totalOutflow;
+      peakExpenseNominalAge = row.age;
     }
 
     if (!row.isRetired) {
@@ -581,6 +609,17 @@ export function runSimulation(rawConfig) {
       finalWorkingYearSalaryNominal = workIncomeNominal;
       finalWorkingYearSalaryReal = workIncomeReal;
       finalWorkingAge = row.age;
+      if (workIncomeNominal >= peakSalaryNominal) {
+        peakSalaryNominal = workIncomeNominal;
+        peakSalaryReal = workIncomeReal;
+        peakSalaryAge = row.age;
+      }
+      const baseMonthlyNom = row.baseSalary / 12;
+      const baseMonthlyReal = baseMonthlyNom / row.inflFactor;
+      if (baseMonthlyNom >= peakBaseMonthlyNominal) {
+        peakBaseMonthlyNominal = baseMonthlyNom;
+        peakBaseMonthlyReal = baseMonthlyReal;
+      }
     }
 
     let expectedReturn = row.isRetired ? eff.postRetireReturn : eff.preRetireReturn;
@@ -787,6 +826,21 @@ export function runSimulation(rawConfig) {
       finalWorkingYearSalaryNominal,
       finalWorkingYearSalaryReal,
       finalWorkingAge,
+      peakSalaryNominal,
+      peakSalaryReal,
+      peakSalaryAge,
+      peakBaseMonthlyNominal,
+      peakBaseMonthlyReal,
+      currentYearExpenseNominal: deterministic[0]?.totalOutflow ?? eff.monthlyExpensePre * 12,
+      currentYearExpenseReal: deterministic[0]?.totalOutflowReal ?? eff.monthlyExpensePre * 12,
+      firstRetireYearExpenseNominal,
+      firstRetireYearExpenseReal,
+      peakExpenseNominal,
+      peakExpenseNominalAge,
+      peakExpenseReal,
+      peakExpenseRealAge,
+      lifetimeExpenseNominal,
+      lifetimeExpenseReal,
       salaryMilestones,
       postRetireMonthlyPensionToday,
       postRetireMonthlyGapToday,

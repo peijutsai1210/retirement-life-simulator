@@ -10,7 +10,13 @@ import {
   formatWan,
   exportLedgerCsv,
 } from './engine.js';
-import { renderWealthChart, updateWealthCursor, renderCashflowChart } from './charts.js';
+import {
+  renderWealthChart,
+  updateWealthCursor,
+  renderCashflowChart,
+  renderSalaryChart,
+  renderExpenseChart,
+} from './charts.js';
 
 const STORAGE_KEY_V2 = 'retirement_life_simulator_lives_v2';
 const STORAGE_KEY_V1 = 'retirement_life_simulator_state_v1';
@@ -24,6 +30,9 @@ const state = {
   compareLifeId: '',
   mode: 'real', // 'real' | 'nominal'
   showP90: true,
+  salaryPeriod: 'annual', // 'annual' | 'monthly'
+  expensePeriod: 'annual', // 'annual' | 'monthly'
+  showExpIncomeRef: true,
   activeVTab: 'wealth',
   ledgerFilter: 'all',
   expandedEventId: null,
@@ -1172,6 +1181,8 @@ function renderActiveViz(sim, compareSim, compareLabel, cachedAnalysis = null) {
     });
     renderTimeMachineMilestones(sim);
     setScrubAge(state.scrubAge);
+  } else if (state.activeVTab === 'salexp') {
+    renderSalaryAndExpensePane(sim);
   } else if (state.activeVTab === 'cashflow') {
     renderCashflowChart(document.getElementById('cashflow-chart-container'), sim, {
       mode: state.mode,
@@ -1183,6 +1194,94 @@ function renderActiveViz(sim, compareSim, compareLabel, cachedAnalysis = null) {
   } else if (state.activeVTab === 'ledger') {
     renderLedgerTable(sim);
   }
+}
+
+function renderSalaryAndExpensePane(sim) {
+  const s = sim.summary;
+  const eff = sim.config;
+  const isReal = state.mode === 'real';
+  const modeLabel = isReal ? '今日購買力' : '未來名目金額';
+  const salMonthly = state.salaryPeriod === 'monthly';
+  const expMonthly = state.expensePeriod === 'monthly';
+  const salDiv = salMonthly ? 12 : 1;
+  const expDiv = expMonthly ? 12 : 1;
+  const salUnit = salMonthly ? '/月' : '/年';
+  const expUnit = expMonthly ? '/月' : '/年';
+
+  // Salary KPI strip
+  const salSub = document.getElementById('sal-chart-subtitle');
+  if (salSub) {
+    salSub.textContent = `目前月薪 ${eff.monthlyIncome.toFixed(1)} 萬＋年終分紅 ${eff.annualBonus.toFixed(
+      0
+    )} 萬・年成長 ${(eff.incomeGrowthRate * 100).toFixed(1)}%（${modeLabel}）`;
+  }
+
+  const nowSal = s.currentAnnualCompensation / salDiv;
+  const peakSal = (isReal ? s.peakSalaryReal : s.peakSalaryNominal) / salDiv;
+  const peakBaseMo = isReal ? s.peakBaseMonthlyReal : s.peakBaseMonthlyNominal;
+  const lifeSal = isReal ? s.lifetimeSalaryReal : s.lifetimeSalaryNominal;
+  const growthMultiple = nowSal > 0 && peakSal > 0 ? (peakSal / nowSal).toFixed(2) : '—';
+
+  document.getElementById('sal-kpi-now').textContent = `${formatWan(nowSal)}${salUnit}`;
+  document.getElementById('sal-kpi-now-sub').textContent = `月薪 ${eff.monthlyIncome.toFixed(1)} 萬＋分紅 ${eff.annualBonus.toFixed(0)} 萬`;
+
+  document.getElementById('sal-kpi-peak').textContent =
+    s.peakSalaryAge !== null ? `${formatWan(peakSal)}${salUnit}` : '已退休';
+  document.getElementById('sal-kpi-peak-sub').textContent =
+    s.peakSalaryAge !== null ? `${s.peakSalaryAge} 歲・約為今年 ${growthMultiple} 倍` : '目前無工作期';
+
+  document.getElementById('sal-kpi-monthly').textContent =
+    s.peakSalaryAge !== null ? `${peakBaseMo.toFixed(1)} 萬/月` : '—';
+  document.getElementById('sal-kpi-monthly-sub').textContent =
+    s.finalWorkingAge !== null
+      ? `${s.finalWorkingAge} 歲預估基本月薪（不含分紅）`
+      : '調高退休年齡可檢視';
+
+  document.getElementById('sal-kpi-total').textContent = formatWan(lifeSal);
+  document.getElementById('sal-kpi-total-sub').textContent =
+    s.yearsToRetire > 0 ? `未來 ${s.yearsToRetire} 年累計（${modeLabel}）` : '已達退休年齡';
+
+  // Expense KPI strip
+  const expSub = document.getElementById('exp-chart-subtitle');
+  if (expSub) {
+    expSub.textContent = `工作期月支出 ${eff.monthlyExpensePre.toFixed(1)} 萬 → 退休月生活費 ${eff.monthlyExpenseRetire.toFixed(
+      1
+    )} 萬・年通膨 ${(eff.effectiveInflation * 100).toFixed(1)}%（${modeLabel}）`;
+  }
+
+  const nowExp = (isReal ? s.currentYearExpenseReal : s.currentYearExpenseNominal) / expDiv;
+  const retExp = (isReal ? s.firstRetireYearExpenseReal : s.firstRetireYearExpenseNominal) / expDiv;
+  const peakExp = (isReal ? s.peakExpenseReal : s.peakExpenseNominal) / expDiv;
+  const peakExpAge = isReal ? s.peakExpenseRealAge : s.peakExpenseNominalAge;
+  const lifeExp = isReal ? s.lifetimeExpenseReal : s.lifetimeExpenseNominal;
+
+  document.getElementById('exp-kpi-now').textContent = `${formatWan(nowExp)}${expUnit}`;
+  document.getElementById('exp-kpi-now-sub').textContent = `目前月生活費 ${eff.monthlyExpensePre.toFixed(1)} 萬/月`;
+
+  document.getElementById('exp-kpi-retire').textContent = `${formatWan(retExp)}${expUnit}`;
+  document.getElementById('exp-kpi-retire-sub').textContent = `${eff.retireAge} 歲退休首年預估支出`;
+
+  document.getElementById('exp-kpi-peak').textContent = `${formatWan(peakExp)}${expUnit}`;
+  document.getElementById('exp-kpi-peak-sub').textContent = `出現在 ${peakExpAge} 歲（含事件與醫療）`;
+
+  document.getElementById('exp-kpi-total').textContent = formatWan(lifeExp);
+  document.getElementById('exp-kpi-total-sub').textContent = `從 ${eff.currentAge} 至 ${eff.lifeExpectancy} 歲共 ${sim.deterministic.length} 年`;
+
+  const refLegend = document.getElementById('legend-exp-income-ref');
+  if (refLegend) refLegend.hidden = !state.showExpIncomeRef;
+
+  renderSalaryChart(document.getElementById('salary-chart-container'), sim, {
+    mode: state.mode,
+    period: state.salaryPeriod,
+    animate: state.shouldAnimateChart,
+  });
+
+  renderExpenseChart(document.getElementById('expense-chart-container'), sim, {
+    mode: state.mode,
+    period: state.expensePeriod,
+    showIncomeRef: state.showExpIncomeRef,
+    animate: state.shouldAnimateChart,
+  });
 }
 
 function renderSalaryMilestonesTable(sim) {
@@ -1719,6 +1818,36 @@ function bindEvents() {
       const cmpSim = cmpLife ? runSimulation(cmpLife.config) : null;
       renderActiveViz(state.lastSim, cmpSim, cmpLife?.name || '對照方案');
     }
+  });
+
+  // Dedicated Salary & Expense chart period / overlay toggles
+  document.getElementById('btn-sal-annual')?.addEventListener('click', () => {
+    state.salaryPeriod = 'annual';
+    document.getElementById('btn-sal-annual')?.classList.add('active');
+    document.getElementById('btn-sal-monthly')?.classList.remove('active');
+    if (state.lastSim && state.activeVTab === 'salexp') renderSalaryAndExpensePane(state.lastSim);
+  });
+  document.getElementById('btn-sal-monthly')?.addEventListener('click', () => {
+    state.salaryPeriod = 'monthly';
+    document.getElementById('btn-sal-monthly')?.classList.add('active');
+    document.getElementById('btn-sal-annual')?.classList.remove('active');
+    if (state.lastSim && state.activeVTab === 'salexp') renderSalaryAndExpensePane(state.lastSim);
+  });
+  document.getElementById('btn-exp-annual')?.addEventListener('click', () => {
+    state.expensePeriod = 'annual';
+    document.getElementById('btn-exp-annual')?.classList.add('active');
+    document.getElementById('btn-exp-monthly')?.classList.remove('active');
+    if (state.lastSim && state.activeVTab === 'salexp') renderSalaryAndExpensePane(state.lastSim);
+  });
+  document.getElementById('btn-exp-monthly')?.addEventListener('click', () => {
+    state.expensePeriod = 'monthly';
+    document.getElementById('btn-exp-monthly')?.classList.add('active');
+    document.getElementById('btn-exp-annual')?.classList.remove('active');
+    if (state.lastSim && state.activeVTab === 'salexp') renderSalaryAndExpensePane(state.lastSim);
+  });
+  document.getElementById('chk-exp-income-ref')?.addEventListener('change', (e) => {
+    state.showExpIncomeRef = e.target.checked;
+    if (state.lastSim && state.activeVTab === 'salexp') renderSalaryAndExpensePane(state.lastSim);
   });
 
   // Reroll Monte Carlo Seed

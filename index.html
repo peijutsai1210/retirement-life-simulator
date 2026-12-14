@@ -553,9 +553,10 @@
         <div class="viz-header">
           <div class="viz-tabs" id="viz-tabs" role="tablist">
             <span id="viz-pill-indicator" class="viz-pill-indicator" aria-hidden="true"></span>
-            <button type="button" class="viz-tab active" data-vtab="wealth" role="tab" aria-selected="true">資產走勢與時光機</button>
-            <button type="button" class="viz-tab" data-vtab="cashflow" role="tab" aria-selected="false">薪資與現金流預估</button>
-            <button type="button" class="viz-tab" data-vtab="insights" role="tab" aria-selected="false">平行人生比較與健檢</button>
+            <button type="button" class="viz-tab active" data-vtab="wealth" role="tab" aria-selected="true">資產與時光機</button>
+            <button type="button" class="viz-tab" data-vtab="salexp" role="tab" aria-selected="false">每年薪資與支出</button>
+            <button type="button" class="viz-tab" data-vtab="cashflow" role="tab" aria-selected="false">綜合現金流</button>
+            <button type="button" class="viz-tab" data-vtab="insights" role="tab" aria-selected="false">平行人生比較</button>
             <button type="button" class="viz-tab" data-vtab="ledger" role="tab" aria-selected="false">逐年明細表</button>
           </div>
 
@@ -640,7 +641,112 @@
             </div>
           </div>
 
-          <!-- View 2: Salary & Cashflow Forecast -->
+          <!-- View 2: Dedicated Annual Salary & Annual Expense Visualizations -->
+          <div id="vpane-salexp" class="viz-pane" role="tabpanel">
+            <div class="viz-stack">
+              <!-- Card A: Annual Projected Salary -->
+              <section class="viz-subcard" aria-label="每年預估薪資走勢">
+                <div class="viz-subhead">
+                  <div>
+                    <h3>每年預估薪資走勢（以目前月薪與分紅推演）</h3>
+                    <div id="sal-chart-subtitle" class="viz-subhead-sub">依目前月薪、年終分紅、年薪成長率與升職事件逐年預估</div>
+                  </div>
+                  <div class="viz-subtools">
+                    <div class="segmented" role="group" aria-label="薪資顯示單位">
+                      <button id="btn-sal-annual" type="button" class="active">年薪（萬/年）</button>
+                      <button id="btn-sal-monthly" type="button">月均（萬/月）</button>
+                    </div>
+                  </div>
+                </div>
+
+                <div class="mini-kpi-grid">
+                  <div class="mini-kpi-card">
+                    <span class="mini-kpi-label">今年預估總薪資</span>
+                    <span id="sal-kpi-now" class="mini-kpi-val brand mono">—</span>
+                    <span id="sal-kpi-now-sub" class="mini-kpi-sub">—</span>
+                  </div>
+                  <div class="mini-kpi-card">
+                    <span class="mini-kpi-label">退休前最高薪資</span>
+                    <span id="sal-kpi-peak" class="mini-kpi-val mono">—</span>
+                    <span id="sal-kpi-peak-sub" class="mini-kpi-sub">—</span>
+                  </div>
+                  <div class="mini-kpi-card">
+                    <span class="mini-kpi-label">退休前預估基本月薪</span>
+                    <span id="sal-kpi-monthly" class="mini-kpi-val mono">—</span>
+                    <span id="sal-kpi-monthly-sub" class="mini-kpi-sub">—</span>
+                  </div>
+                  <div class="mini-kpi-card">
+                    <span class="mini-kpi-label">退休前累計總薪資</span>
+                    <span id="sal-kpi-total" class="mini-kpi-val brand mono">—</span>
+                    <span id="sal-kpi-total-sub" class="mini-kpi-sub">—</span>
+                  </div>
+                </div>
+
+                <div class="chart-legend" style="margin-bottom:0;">
+                  <span class="legend-item"><span class="legend-swatch box" style="background:var(--chart-salary);"></span>基本薪資（月薪×12）</span>
+                  <span class="legend-item"><span class="legend-swatch box" style="background:var(--chart-withdraw);"></span>年終與分紅</span>
+                  <span class="legend-item"><span class="legend-swatch box" style="background:var(--chart-event-inc);"></span>升職／副業事件</span>
+                  <span class="legend-item"><span class="legend-swatch dashed" style="border-color:var(--text-muted);"></span>今年薪資基準線</span>
+                </div>
+
+                <div id="salary-chart-container"></div>
+              </section>
+
+              <!-- Card B: Annual Projected Expenses -->
+              <section class="viz-subcard" aria-label="每年預估支出走勢">
+                <div class="viz-subhead">
+                  <div>
+                    <h3>每年預估支出走勢（含通膨、醫療與人生事件）</h3>
+                    <div id="exp-chart-subtitle" class="viz-subhead-sub">完整呈現工作期至終老每一年的日常開銷、醫療加乘與買房／育兒支出</div>
+                  </div>
+                  <div class="viz-subtools">
+                    <label style="display:inline-flex;align-items:center;gap:5px;font-size:0.78rem;color:var(--text-secondary);cursor:pointer;">
+                      <input id="chk-exp-income-ref" type="checkbox" checked style="accent-color:var(--brand);" />
+                      顯示收入對照線
+                    </label>
+                    <div class="segmented" role="group" aria-label="支出顯示單位">
+                      <button id="btn-exp-annual" type="button" class="active">年支出（萬/年）</button>
+                      <button id="btn-exp-monthly" type="button">月均（萬/月）</button>
+                    </div>
+                  </div>
+                </div>
+
+                <div class="mini-kpi-grid">
+                  <div class="mini-kpi-card">
+                    <span class="mini-kpi-label">今年預估支出</span>
+                    <span id="exp-kpi-now" class="mini-kpi-val mono">—</span>
+                    <span id="exp-kpi-now-sub" class="mini-kpi-sub">—</span>
+                  </div>
+                  <div class="mini-kpi-card">
+                    <span class="mini-kpi-label">退休首年預估支出</span>
+                    <span id="exp-kpi-retire" class="mini-kpi-val mono">—</span>
+                    <span id="exp-kpi-retire-sub" class="mini-kpi-sub">—</span>
+                  </div>
+                  <div class="mini-kpi-card">
+                    <span class="mini-kpi-label">人生支出最高峰</span>
+                    <span id="exp-kpi-peak" class="mini-kpi-val danger mono">—</span>
+                    <span id="exp-kpi-peak-sub" class="mini-kpi-sub">—</span>
+                  </div>
+                  <div class="mini-kpi-card">
+                    <span class="mini-kpi-label">一生累計總支出</span>
+                    <span id="exp-kpi-total" class="mini-kpi-val mono">—</span>
+                    <span id="exp-kpi-total-sub" class="mini-kpi-sub">—</span>
+                  </div>
+                </div>
+
+                <div class="chart-legend" style="margin-bottom:0;">
+                  <span class="legend-item"><span class="legend-swatch box" style="background:var(--chart-det);"></span>日常基本生活費</span>
+                  <span class="legend-item"><span class="legend-swatch box" style="background:var(--chart-fi);"></span>高齡醫療與長照</span>
+                  <span class="legend-item"><span class="legend-swatch box" style="background:var(--warning);"></span>人生重大事件支出</span>
+                  <span class="legend-item" id="legend-exp-income-ref"><span class="legend-swatch dashed" style="border-color:var(--chart-salary);"></span>當期總收入對照線</span>
+                </div>
+
+                <div id="expense-chart-container"></div>
+              </section>
+            </div>
+          </div>
+
+          <!-- View 3: Combined Cashflow Breakdown -->
           <div id="vpane-cashflow" class="viz-pane" role="tabpanel">
             <div class="chart-legend">
               <span class="legend-item"><span class="legend-swatch box" style="background:var(--chart-salary);"></span>月薪＋年終分紅</span>
